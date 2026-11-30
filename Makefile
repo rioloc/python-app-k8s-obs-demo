@@ -91,5 +91,9 @@ verify-branch: ## Verify current branch ancestry and infra identity vs 01-basic
 	git merge-base --is-ancestor 01-basic HEAD && echo "OK: 01-basic is an ancestor"
 	git diff --stat 01-basic HEAD -- infra/
 
+clean-app: ## Delete ONLY the demo and storage namespaces (app + DB; monitoring stays)
+	kubectl delete namespace demo storage --ignore-not-found --wait
+	echo "monitoring namespace untouched; run 'make deploy' to restart app + DB"
+
 clean: ## Delete the demo cluster (scoped to $(KIND_CLUSTER) only!)
 	kind delete cluster --name $(KIND_CLUSTER)
