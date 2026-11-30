@@ -1,0 +1,79 @@
+# Presenter runbook — Deploy Python App in Kubernetes
+
+Everything above the line is done **before** the talk (cluster, monitoring,
+Grafana datasource, imported dashboard, images preloaded). At demo start,
+namespace `demo` and the app must not exist:
+
+```bash
+kubectl delete namespace demo --ignore-not-found   # before the talk, if rehearsing
+```
+
+## 1. Containerization & Kubernetes deployment (~14 min, branch 01-basic)
+
+```bash
+git checkout 01-basic
+cat Dockerfile                      # walk through: slim image, non-root, 1 worker
+docker build -t python-app:v1 .     # explicit Docker command for the first build
+kind load docker-image python-app:v1 --name python-demo
+docker run --rm -p 8000:8000 python-app:v1 &   # optional: run locally, curl /healthz
+kubectl apply -f manifests/namespace.yaml      # explicit kubectl commands first
+kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
+kubectl rollout status deployment/python-app -n demo
+kubectl get pods -n demo -o wide    # or K9s: explore the cluster
+kubectl scale deployment python-app --replicas=3 -n demo
+kubectl get pods -n demo -w         # watch new replicas become Ready
+kubectl apply -f manifests/traffic.yaml
+kubectl logs -n demo deploy/traffic-generator --tail 10   # different hostnames per request
+```
+
+## 2. Application observability (~6 min, branch 02-observability)
+
+```bash
+git checkout 02-observability
+git diff 01-basic -- app/ manifests/          # show the concise diff
+make build && make load                       # python-app:v2
+make deploy                                   # rolling update, all 3 replicas stay available
+kubectl rollout status deployment/python-app -n demo
+kubectl port-forward -n demo svc/python-app 8000:8000 &
+curl localhost:8000/metrics                   # raw Prometheus exposition
+```
+
+In Grafana (dashboard "Python Application Overview"): request rate, p95
+latency, requests per Pod. In Loki (`Explore`): `{namespace="demo"} | json`.
+
+## 3. Troubleshooting & recovery (~5 min, branch 03-failure)
+
+```bash
+git checkout 03-failure
+git diff 02-observability -- app/main.py      # the 3-line regression
+make build && make load                       # python-app:v3
+make deploy
+# Watch dashboard: 5xx error rate climbs to ~25%; alert PythonAppHighErrorRate
+# fires within ~30-45s (rule evaluation every 5s + for: 30s + 1m rate window).
+```
+
+Diagnose with LogQL in Grafana Explore:
+
+```logql
+{namespace="demo", app="python-app"} | json | level = "error"
+```
+
+→ structured error log with `event`, `order_id`, `customer`, exception info.
+
+Recover:
+
+```bash
+kubectl rollout undo deployment/python-app -n demo
+kubectl rollout status deployment/python-app -n demo    # back to v2, 3 replicas
+kubectl get deployment python-app -n demo               # READY 3/3
+```
+
+The 1-minute rate window needs ~60-90s to drain; the alert resolves after that
+plus the `for` period. Note for the audience: after a manual `rollout undo`,
+the v3 manifest in Git is now ahead of the cluster — in a real GitOps workflow
+the declarative source must be reconciled (revert the commit). We deliberately
+do not re-apply v3 here.
+
+## Timing
+
+Intro 1' → part 1 14' → part 2 6' → part 3 5' → takeaways 1' → buffer 3'.

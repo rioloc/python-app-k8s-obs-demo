@@ -1,0 +1,13 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+tests/
+infra/
+manifests/
+scripts/
+README.md
+DEMO.md
+PROMPT.md
+Makefile
+.venv

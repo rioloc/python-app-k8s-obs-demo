@@ -1,0 +1,57 @@
+# Loki single-binary — pinned with `helm install --version 7.7.0`.
+# Minimal local setup: replication factor 1, local filesystem storage,
+# multi-tenancy disabled so Fluent Bit and Grafana need no tenant headers.
+deploymentMode: SingleBinary
+
+loki:
+  authEnabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  limits_config:
+    retention_period: 24h
+    # shortcut: no compactor retention enforcement, Loki 3.6 requires a
+    # delete-request store for it; the demo cluster is short-lived anyway
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    size: 5Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# Not needed for a local demo.
+write:
+  replicas: 0
+read:
+  replicas: 0
+backend:
+  replicas: 0
+test:
+  enabled: false
+lokiCanary:
+  enabled: false
+monitoring:
+  selfMonitoring:
+    enabled: false
+  lokiCanary:
+    enabled: false
+  dashboard:
+    enabled: false
+  rules:
+    enabled: false

@@ -1,0 +1,115 @@
+# Deploy Python App in Kubernetes — demo repository
+
+Supporting repository for a 30-minute, demo-driven meetup talk. A small FastAPI
+order service is containerized, deployed to a local Kubernetes cluster
+(kind), instrumented for observability, and then broken on purpose to
+demonstrate alerting, diagnosis and rollback.
+
+## Talk structure (branches)
+
+| Branch | Content | Image tag |
+|---|---|---|
+| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet) | `python-app:v1` |
+| `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule | `python-app:v2` |
+| `03-failure` | Deterministic ~25% HTTP 500 regression in order processing, kept detectable by the v2 instrumentation | `python-app:v3` |
+
+Branches are cumulative: `01-basic` → `02-observability` → `03-failure`.
+Verify with:
+
+```bash
+git merge-base --is-ancestor 01-basic 02-observability && echo ok
+git merge-base --is-ancestor 02-observability 03-failure && echo ok
+git diff 01-basic 02-observability -- app/ manifests/   # the observability diff
+git diff 02-observability 03-failure -- app/ manifests/ # the bug diff
+git diff 01-basic 03-failure -- infra/                   # must be empty: infra is identical
+```
+
+Note: the Grafana dashboard JSON (`infra/monitoring/grafana/dashboards/python-app.json`)
+already exists on `01-basic` and references metric names (`http_requests_total`,
+`http_request_duration_seconds_bucket`) that are only introduced on
+`02-observability`. On branch 01 the metrics panels will show no data — that is
+expected and intentional, so the dashboard does not need to change later.
+
+## Prerequisites
+
+| Tool | Tested version |
+|---|---|
+| Docker | 29.x |
+| kind | v0.31.0 |
+| kubectl | v1.35.0 (cluster: Kubernetes v1.34) |
+| Helm | v3.17 |
+| Git | any recent |
+| Python | 3.15 (for local tests) |
+| K9s | optional |
+
+Pinned charts: `kube-prometheus-stack 94.2.2`, `loki 7.7.0`, `fluent-bit 0.58.4`.
+
+## Setup from a fresh clone
+
+```bash
+git checkout 01-basic
+make cluster      # kind cluster "python-demo" (1 control-plane, 2 workers)
+make monitoring   # kube-prometheus-stack + Loki + Fluent Bit, pinned versions
+make build        # python-app:v1
+make load         # load image into kind
+make deploy       # namespace + Service + Deployment, waits for readiness
+make traffic      # in-cluster traffic generator
+```
+
+Prebuild all three images before the event (fallback if Docker fails live):
+
+```bash
+git checkout 01-basic && make build
+git checkout 02-observability && make build
+git checkout 03-failure && make build
+for v in v1 v2 v3; do kind load docker-image python-app:$v --name python-demo; done
+```
+
+Optional: use `git worktree add ../demo-02 02-observability` etc. to keep all
+branches checked out simultaneously for image prebuilding. The primary workflow
+above (plain `git checkout`) is enough.
+
+## Grafana: datasource and dashboard (manual, before the talk)
+
+The Prometheus datasource is provisioned by the kube-prometheus-stack chart
+with uid `prometheus`. Add Loki manually:
+
+1. `make grafana` → <http://localhost:3000>
+2. Get the admin password: `kubectl get secret -n monitoring kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d`
+3. Connections → Data sources → Add Loki: URL `http://loki-gateway.monitoring.svc:80`, uid **`loki`** (dashboard panels reference this uid). Add HTTP header `X-Scope-OrgId: demo` — the Loki gateway requires it even with multi-tenancy disabled.
+4. Dashboards → New → Import → paste `infra/monitoring/grafana/dashboards/python-app.json`.
+
+Demo credentials are chart-generated and local to your laptop; nothing here
+is committed or production-relevant.
+
+## Everyday commands
+
+```bash
+kubectl scale deployment python-app --replicas=3 -n demo   # scale live (survives later applies)
+kubectl rollout status deployment/python-app -n demo
+kubectl rollout undo deployment/python-app -n demo        # rollback v3 -> v2
+kubectl logs -n demo deploy/traffic-generator --tail 20   # hostname distribution across Pods
+make stop-traffic
+make grafana / make prometheus / make alertmanager        # UI port-forwards
+make test                                                 # local pytest
+make clean                                                # delete ONLY the python-demo kind cluster
+```
+
+The Deployment manifest deliberately omits `spec.replicas` (default 1) so CLI
+scaling is never reset by `kubectl apply` of a newer branch's manifest.
+
+## Troubleshooting
+
+- **Pod `ImagePullBackOff`**: run `make load` for the branch's tag.
+- **Dashboard metrics empty**: check branch is `02-observability`/`03-failure`,
+  and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
+  replicas.
+- **Loki logs missing**: `kubectl logs -n monitoring -l app.kubernetes.io/name=fluent-bit`.
+- **Wrong cluster**: all commands target context `kind-python-demo`; check `kubectl config current-context`.
+
+## Cleanup
+
+`make clean` deletes the kind cluster `python-demo` only; it never touches
+other clusters. To remove just the app: `kubectl delete namespace demo`.
+
+See [DEMO.md](DEMO.md) for the presenter runbook.
