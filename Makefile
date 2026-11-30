@@ -3,15 +3,16 @@ KIND_CLUSTER := python-demo
 KIND_NODE_IMAGE := kindest/node:v1.34.0
 K8S_VERSION := v1.34
 NAMESPACE := demo
-# Image tag follows the current branch's deployment manifest (v1/v2/v3).
-TAG ?= $(shell sed -n 's/.*image: python-app:\(.*\)/\1/p' manifests/deployment.yaml)
+# Image: public Docker Hub repository, one tag per branch.
+IMAGE := carmelor/python-ct-app
+TAG ?= $(shell git branch --show-current)
 
 HELM_REPO_INDEX := prometheus-community grafana fluent
 PROM_STACK_VERSION := 94.2.2
 LOKI_VERSION := 7.7.0
 FLUENT_BIT_VERSION := 0.58.4
 
-.PHONY: help cluster monitoring build load deploy traffic stop-traffic test \
+.PHONY: help cluster monitoring build push deploy traffic stop-traffic test \
         grafana prometheus alertmanager rollback verify-branch clean
 
 help: ## Show this help
@@ -33,15 +34,15 @@ monitoring: ## Install the three pinned Helm charts into namespace monitoring
 	  --version $(FLUENT_BIT_VERSION) -n monitoring -f infra/monitoring/fluent-bit-values.yaml --wait
 	kubectl wait --for=condition=Available deployment --all -n monitoring --timeout=600s
 
-build: ## Build the image for the current branch tag ($(TAG))
-	docker build -t python-app:$(TAG) .
+build: ## Build the image for the current branch ($(IMAGE):$(TAG))
+	docker build -t $(IMAGE):$(TAG) .
 
-load: ## Load the current image into kind
-	kind load docker-image python-app:$(TAG) --name $(KIND_CLUSTER)
+push: ## Push the current image to Docker Hub
+	docker push $(IMAGE):$(TAG)
 
 deploy: ## Apply namespace and application manifests (namespace first)
 	kubectl apply -f manifests/namespace.yaml
-	kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
+	kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml -f manifests/servicemonitor.yaml -f manifests/prometheusrule.yaml
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
 traffic: ## Start the in-cluster traffic generator

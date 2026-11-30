@@ -13,9 +13,8 @@ kubectl delete namespace demo --ignore-not-found   # before the talk, if rehears
 ```bash
 git checkout 01-basic
 cat Dockerfile                      # walk through: slim image, non-root, 1 worker
-docker build -t python-app:v1 .     # explicit Docker command for the first build
-kind load docker-image python-app:v1 --name python-demo
-docker run --rm -p 8000:8000 python-app:v1 &   # optional: run locally, curl /healthz
+docker build -t carmelor/python-ct-app:01-basic .   # explicit Docker command for the first build
+docker run --rm -p 8000:8000 carmelor/python-ct-app:01-basic &   # optional: run locally, curl /healthz
 kubectl apply -f manifests/namespace.yaml      # explicit kubectl commands first
 kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
 kubectl rollout status deployment/python-app -n demo
@@ -31,7 +30,8 @@ kubectl logs -n demo deploy/traffic-generator --tail 10   # different hostnames 
 ```bash
 git checkout 02-observability
 git diff 01-basic -- app/ manifests/          # show the concise diff
-make build && make load                       # python-app:v2
+make build                                    # carmelor/python-ct-app:02-observability
+make push
 make deploy                                   # rolling update, all 3 replicas stay available
 kubectl rollout status deployment/python-app -n demo
 kubectl port-forward -n demo svc/python-app 8000:8000 &
@@ -46,7 +46,8 @@ latency, requests per Pod. In Loki (`Explore`): `{namespace="demo"} | json`.
 ```bash
 git checkout 03-failure
 git diff 02-observability -- app/main.py      # the 3-line regression
-make build && make load                       # python-app:v3
+make build                                    # carmelor/python-ct-app:03-failure
+make push
 make deploy
 # Watch dashboard: 5xx error rate climbs to ~25%; alert PythonAppHighErrorRate
 # fires within ~30-45s (rule evaluation every 5s + for: 30s + 1m rate window).

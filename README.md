@@ -9,9 +9,9 @@ demonstrate alerting, diagnosis and rollback.
 
 | Branch | Content | Image tag |
 |---|---|---|
-| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet) | `python-app:v1` |
-| `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule | `python-app:v2` |
-| `03-failure` | Deterministic ~25% HTTP 500 regression in order processing, kept detectable by the v2 instrumentation | `python-app:v3` |
+| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet) | `carmelor/python-ct-app:01-basic` |
+| `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule | `carmelor/python-ct-app:02-observability` |
+| `03-failure` | Deterministic ~25% HTTP 500 regression in order processing, kept detectable by the v2 instrumentation | `carmelor/python-ct-app:03-failure` |
 
 Branches are cumulative: `01-basic` → `02-observability` → `03-failure`.
 Verify with:
@@ -50,19 +50,20 @@ Pinned charts: `kube-prometheus-stack 94.2.2`, `loki 7.7.0`, `fluent-bit 0.58.4`
 git checkout 01-basic
 make cluster      # kind cluster "python-demo" (1 control-plane, 2 workers)
 make monitoring   # kube-prometheus-stack + Loki + Fluent Bit, pinned versions
-make build        # python-app:v1
-make load         # load image into kind
+make build        # carmelor/python-ct-app:01-basic (local build)
+make push         # push to Docker Hub (optional: images are already public)
 make deploy       # namespace + Service + Deployment, waits for readiness
 make traffic      # in-cluster traffic generator
 ```
 
-Prebuild all three images before the event (fallback if Docker fails live):
+The images are published on Docker Hub (`carmelor/python-ct-app`, one tag per
+branch), so `make deploy` pulls them directly — no `kind load` needed. To
+(re)publish after changing the code:
 
 ```bash
-git checkout 01-basic && make build
-git checkout 02-observability && make build
-git checkout 03-failure && make build
-for v in v1 v2 v3; do kind load docker-image python-app:$v --name python-demo; done
+git checkout 01-basic && make build && make push
+git checkout 02-observability && make build && make push
+git checkout 03-failure && make build && make push
 ```
 
 Optional: use `git worktree add ../demo-02 02-observability` etc. to keep all
@@ -100,7 +101,8 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 ## Troubleshooting
 
-- **Pod `ImagePullBackOff`**: run `make load` for the branch's tag.
+- **Pod `ImagePullBackOff`**: check Docker Hub reachability; images are pulled
+  from `carmelor/python-ct-app` (public, no pull secret needed).
 - **Dashboard metrics empty**: check branch is `02-observability`/`03-failure`,
   and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
   replicas.
