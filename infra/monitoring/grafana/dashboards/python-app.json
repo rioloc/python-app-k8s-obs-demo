@@ -92,6 +92,34 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 7,
+      "title": "Orders created (total)",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum(orders_created_total{namespace=\"demo\"})",
+          "legendFormat": "orders"
+        }
+      ],
+      "fieldConfig": { "defaults": { "decimals": 0, "min": 0 }, "overrides": [] }
+    },
+    {
+      "id": 8,
+      "title": "Orders created (per second)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "expr": "sum(rate(orders_created_total{namespace=\"demo\"}[1m]))",
+          "legendFormat": "orders/s"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ops", "min": 0 }, "overrides": [] }
     }
   ],
   "annotations": {

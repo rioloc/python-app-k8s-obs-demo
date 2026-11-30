@@ -1,6 +1,7 @@
 # In-cluster traffic generator: calls the Service DNS name so requests
 # actually traverse the Service and spread across all Pods.
 # `make traffic` / `make stop-traffic` apply/delete this manifest.
+# Reads (GET /orders) every 3s; one new order (POST /orders) every 5s.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,20 +22,22 @@ spec:
       containers:
         - name: curl
           image: curlimages/curl:8.11.1
-          # GET / prints hostname (shows traffic distribution across Pods),
-          # POST /orders is the business request used throughout the demo.
           command:
             - /bin/sh
             - -c
             - |
+              # reads every 3 seconds (quiet: only the POSTs are logged)
+              ( while true; do
+                  curl -s -m 5 http://python-app.demo.svc.cluster.local:8000/orders > /dev/null
+                  sleep 3
+                done ) &
+              # one order every 5 seconds
               while true; do
-                # -m 5: never hang on connections killed by a rolling update
-                curl -s -m 5 http://python-app.demo.svc.cluster.local:8000/
                 curl -s -m 5 -X POST -H 'Content-Type: application/json' \
                   -d '{"customer":"demo","item":"widget","quantity":1}' \
                   http://python-app.demo.svc.cluster.local:8000/orders
                 echo
-                sleep 0.3
+                sleep 5
               done
           resources:
             requests:

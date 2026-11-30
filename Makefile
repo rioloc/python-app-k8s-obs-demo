@@ -13,6 +13,7 @@ HELM_REPO_INDEX := prometheus-community grafana fluent
 PROM_STACK_VERSION := 94.2.2
 LOKI_VERSION := 7.7.0
 FLUENT_BIT_VERSION := 0.58.4
+PG_EXPORTER_VERSION := 8.3.0
 
 .PHONY: help cluster monitoring build push deploy traffic stop-traffic test \
         grafana prometheus alertmanager rollback verify-branch clean
@@ -34,6 +35,8 @@ monitoring: ## Install the three pinned Helm charts into namespace monitoring
 	  --version $(LOKI_VERSION) -n monitoring -f infra/monitoring/loki-values.yaml --wait
 	helm upgrade --install fluent-bit fluent/fluent-bit \
 	  --version $(FLUENT_BIT_VERSION) -n monitoring -f infra/monitoring/fluent-bit-values.yaml --wait
+	helm upgrade --install postgres-exporter prometheus-community/prometheus-postgres-exporter \
+	  --version $(PG_EXPORTER_VERSION) -n monitoring -f infra/monitoring/postgres-exporter-values.yaml --wait
 	kubectl wait --for=condition=Available deployment --all -n monitoring --timeout=600s
 
 build: ## Build the image for the current branch ($(IMAGE):$(TAG))

@@ -26,8 +26,8 @@ kubectl get pods -n demo -o wide    # or K9s: explore the cluster; note the
                                     # migrations sidecar in each python-app Pod
 kubectl scale deployment python-app --replicas=3 -n demo
 kubectl get pods -n demo -w         # watch new replicas become Ready
-kubectl apply -f manifests/traffic.yaml
-kubectl logs -n demo deploy/traffic-generator --tail 10   # different hostnames per request
+kubectl apply -f manifests/traffic.yaml          # reads every 3s, one order every 5s
+kubectl logs -n demo deploy/traffic-generator --tail 10   # one created order per line
 # pagination: kubectl run curl -n demo --rm -it --image=curlimages/curl:8.11.1 --restart=Never -- \
 #   curl 'http://python-app.demo.svc.cluster.local:8000/orders?offset=40&limit=10'
 ```

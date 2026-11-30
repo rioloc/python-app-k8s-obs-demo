@@ -1,0 +1,24 @@
+# prometheus-postgres-exporter — pinned with `helm install --version 8.3.0`.
+# Scrapes the demo PostgreSQL in namespace storage; demo credentials.
+config:
+  datasource:
+    host: postgres.storage.svc.cluster.local
+    user: orders
+    password: orders
+    port: "5432"
+    database: orders
+    sslmode: disable
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  labels:
+    # Matched by the kube-prometheus-stack release-label selector.
+    release: kube-prometheus-stack
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi

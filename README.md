@@ -43,7 +43,9 @@ expected and intentional, so the dashboard does not need to change later.
 | Python | 3.15 (for local tests) |
 | K9s | optional |
 
-Pinned charts: `kube-prometheus-stack 94.2.2`, `loki 7.7.0`, `fluent-bit 0.58.4`.
+Pinned charts: `kube-prometheus-stack 94.2.2`, `loki 7.7.0`, `fluent-bit 0.58.4`,
+`prometheus-postgres-exporter 8.3.0` (scrapes the demo PostgreSQL in
+namespace `storage`).
 
 ## Setup from a fresh clone
 
@@ -79,7 +81,10 @@ with uid `prometheus`. Add Loki manually:
 1. `make grafana` → <http://localhost:3000>
 2. Get the admin password: `kubectl get secret -n monitoring kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d`
 3. Connections → Data sources → Add Loki: URL `http://loki-gateway.monitoring.svc:80`, uid **`loki`** (dashboard panels reference this uid). Add HTTP header `X-Scope-OrgId: demo` — the Loki gateway requires it even with multi-tenancy disabled.
-4. Dashboards → New → Import → paste `infra/monitoring/grafana/dashboards/python-app.json`.
+4. Dashboards → New → Import → paste
+   `infra/monitoring/grafana/dashboards/python-app.json` (Python Application
+   Overview) and `infra/monitoring/grafana/dashboards/postgres.json`
+   (PostgreSQL Overview).
 
 Demo credentials are chart-generated and local to your laptop; nothing here
 is committed or production-relevant.
