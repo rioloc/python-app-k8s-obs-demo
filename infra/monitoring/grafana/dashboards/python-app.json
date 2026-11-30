@@ -22,13 +22,13 @@
     },
     {
       "id": 2,
-      "title": "HTTP 5xx error rate (%)",
+      "title": "Order creation error rate (POST /orders, %)",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "100 * sum(rate(http_requests_total{namespace=\"demo\", status=~\"5..\"}[1m])) / clamp_min(sum(rate(http_requests_total{namespace=\"demo\", route!~\"/healthz|/readyz|/metrics\"}[1m])), 1e-9)",
+          "expr": "100 * sum(rate(http_requests_total{namespace=\"demo\", method=\"POST\", route=\"/orders\", status=~\"5..\"}[1m])) / clamp_min(sum(rate(http_requests_total{namespace=\"demo\", method=\"POST\", route=\"/orders\"}[1m])), 1e-9)",
           "legendFormat": "5xx %"
         }
       ],
