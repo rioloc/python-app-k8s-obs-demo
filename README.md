@@ -112,12 +112,11 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
   `pgbouncer.storage.svc.cluster.local:6432` and keeps a small connection
   pool per Pod (min 2, max 4). The migrations sidecar talks to postgres
   directly — DDL must not cross a transaction-mode pooler.
-- SQL migrations live in `migrations/`; `make deploy` builds the
-  `python-app-migrations` ConfigMap from that directory.
-- A native sidecar (`initContainers` entry with `restartPolicy: Always`,
-  k8s >= 1.28) applies the migrations **before** the app container starts,
-  then idles. Seed data: the original three sample orders plus generated ones
-  (ids 1-50).
+- SQL migrations live in `migrations/` and are **baked into the app image**.
+- An init container runs `python -m app.migrate` (same image as the app)
+  **before** the app container starts; the SQL is idempotent, so it is safe
+  on every Pod start. Seed data: the original three sample orders plus
+  generated ones (ids 1-50).
 - `GET /orders` paginates server-side: `?offset=0&limit=20` (limit 1-100).
 - `/readyz` also verifies the database; `/healthz` stays minimal.
 - Demo credentials (`orders/orders`) are in the manifests, local cluster only.

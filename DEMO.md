@@ -18,12 +18,10 @@ docker run --rm -p 8000:8000 carmelor/python-ct-app:01-basic &   # optional: run
 kubectl apply -f manifests/namespace.yaml      # explicit kubectl commands first
 kubectl apply -f manifests/postgres.yaml       # PostgreSQL in namespace storage
 kubectl rollout status deployment/postgres -n storage
-kubectl create configmap python-app-migrations --from-file=migrations/ -n demo \
-  --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
 kubectl rollout status deployment/python-app -n demo
 kubectl get pods -n demo -o wide    # or K9s: explore the cluster; note the
-                                    # migrations sidecar in each python-app Pod
+                                    # migrations init container in each Pod
 kubectl scale deployment python-app --replicas=3 -n demo
 kubectl get pods -n demo -w         # watch new replicas become Ready
 kubectl apply -f manifests/traffic.yaml          # reads every 3s, one order every 5s

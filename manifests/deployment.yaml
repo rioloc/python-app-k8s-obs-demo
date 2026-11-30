@@ -21,23 +21,13 @@ spec:
       labels:
         app: python-app
     spec:
-      volumes:
-        - name: migrations
-          configMap:
-            name: python-app-migrations
-      # Native sidecar (restartPolicy: Always inside initContainers, k8s >= 1.28):
-      # starts BEFORE the app container, applies the SQL migrations, then idles.
+      # Init container: applies the SQL migrations bundled in the app image
+      # (migrations/ directory, idempotent) BEFORE the app container starts.
       initContainers:
         - name: migrations
-          image: postgres:17.5-alpine
-          restartPolicy: Always
-          command: ["/bin/sh", "-c"]
-          args:
-            - |
-              until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER"; do sleep 1; done
-              psql -v ON_ERROR_STOP=1 -f /migrations/001_init.sql
-              echo "migrations applied"
-              exec tail -f /dev/null
+          image: carmelor/python-ct-app:01-basic
+          imagePullPolicy: Always
+          command: ["python", "-m", "app.migrate"]
           env:
             # Migrations go DIRECTLY to postgres: DDL must not cross a
             # transaction-mode pooler.
@@ -51,9 +41,6 @@ spec:
               value: orders
             - name: PGPASSWORD
               value: orders
-          volumeMounts:
-            - name: migrations
-              mountPath: /migrations
           resources:
             requests:
               cpu: 10m

@@ -51,7 +51,6 @@ deploy: ## Apply storage (PostgreSQL, PgBouncer) and application manifests
 	kubectl apply -f manifests/pgbouncer.yaml
 	kubectl wait --for=condition=Available deployment/pgbouncer -n storage --timeout=180s
 	kubectl apply -f manifests/namespace.yaml
-	kubectl apply -f manifests/migrations.yaml
 	# app-labeled manifests only (skips traffic.yaml; SM/PR exist from 02 on)
 	kubectl apply -f manifests/ -l app=python-app
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
