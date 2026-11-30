@@ -1,0 +1,51 @@
+# kube-prometheus-stack — pinned with `helm install --version 94.2.2`.
+# Sized for a laptop running a 3-node kind cluster.
+prometheus:
+  prometheusSpec:
+    # Chart default selectors (match label release=kube-prometheus-stack) are
+    # used: our ServiceMonitor/PrometheusRule carry that label too, so only
+    # chart monitors plus the demo app are discovered.
+    retention: 2h
+    evaluationInterval: 5s
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 1Gi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+
+grafana:
+  # No dashboard sidecar: the demo dashboard is imported manually in the UI.
+  sidecar:
+    dashboards:
+      enabled: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 768Mi  # Grafana 13 needs more than 256Mi at startup
+
+# kind runs a single control-plane node: these control-plane components are
+# not exposed, so their scrape targets and default alerts are pure noise.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+
+defaultRules:
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeScheduler: false
