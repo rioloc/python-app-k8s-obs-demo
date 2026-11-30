@@ -21,11 +21,49 @@ spec:
       labels:
         app: python-app
     spec:
+      volumes:
+        - name: migrations
+          configMap:
+            name: python-app-migrations
+      # Native sidecar (restartPolicy: Always inside initContainers, k8s >= 1.28):
+      # starts BEFORE the app container, applies the SQL migrations, then idles.
+      initContainers:
+        - name: migrations
+          image: postgres:17.5-alpine
+          restartPolicy: Always
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER"; do sleep 1; done
+              psql -v ON_ERROR_STOP=1 -f /migrations/001_init.sql
+              echo "migrations applied"
+              exec tail -f /dev/null
+          env: &pg-env
+            - name: PGHOST
+              value: postgres.storage.svc.cluster.local
+            - name: PGPORT
+              value: "5432"
+            - name: PGDATABASE
+              value: orders
+            - name: PGUSER
+              value: orders
+            - name: PGPASSWORD
+              value: orders
+          volumeMounts:
+            - name: migrations
+              mountPath: /migrations
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
       containers:
         - name: python-app
           image: carmelor/python-ct-app:01-basic
-          # One public Docker Hub tag per branch; pulled from the registry.
           imagePullPolicy: Always
+          env: *pg-env
           ports:
             - name: http
               containerPort: 8000
@@ -48,3 +86,4 @@ spec:
               port: http
             initialDelaySeconds: 2
             periodSeconds: 5
+            # /readyz also verifies the Postgres dependency

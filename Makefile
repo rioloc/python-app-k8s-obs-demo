@@ -6,6 +6,8 @@ NAMESPACE := demo
 # Image: public Docker Hub repository, one tag per branch.
 IMAGE := carmelor/python-ct-app
 TAG ?= $(shell git branch --show-current)
+# Prefer the local virtualenv when present, otherwise system python3.
+PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
 HELM_REPO_INDEX := prometheus-community grafana fluent
 PROM_STACK_VERSION := 94.2.2
@@ -40,9 +42,14 @@ build: ## Build the image for the current branch ($(IMAGE):$(TAG))
 push: ## Push the current image to Docker Hub
 	docker push $(IMAGE):$(TAG)
 
-deploy: ## Apply namespace and application manifests (namespace first)
+deploy: ## Apply storage (PostgreSQL) and application manifests, namespace first
+	kubectl apply -f manifests/postgres.yaml
+	kubectl wait --for=condition=Available deployment/postgres -n storage --timeout=180s
 	kubectl apply -f manifests/namespace.yaml
-	kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml -f manifests/servicemonitor.yaml -f manifests/prometheusrule.yaml
+	kubectl create configmap python-app-migrations --from-file=migrations/ \
+	  -n demo --dry-run=client -o yaml | kubectl apply -f -
+	# app-labeled manifests only (skips traffic.yaml; SM/PR exist from 02 on)
+	kubectl apply -f manifests/ -l app=python-app
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
 traffic: ## Start the in-cluster traffic generator
@@ -52,8 +59,15 @@ traffic: ## Start the in-cluster traffic generator
 stop-traffic: ## Stop the traffic generator
 	kubectl delete -f manifests/traffic.yaml --ignore-not-found
 
-test: ## Run local tests
-	python3 -m pytest tests/ -q
+test: ## Run local tests (starts a disposable PostgreSQL container)
+	docker rm -f python-app-test-pg >/dev/null 2>&1 || true
+	docker run --rm -d --name python-app-test-pg -p 55432:5432 \
+	  -e POSTGRES_USER=orders -e POSTGRES_PASSWORD=orders -e POSTGRES_DB=orders postgres:17.5-alpine
+	sleep 4
+	until docker exec python-app-test-pg pg_isready -U orders -d orders >/dev/null 2>&1; do sleep 1; done
+	docker exec -i python-app-test-pg psql -U orders -d orders -v ON_ERROR_STOP=1 < migrations/001_init.sql >/dev/null
+	PGHOST=localhost PGPORT=55432 PGDATABASE=orders PGUSER=orders PGPASSWORD=orders \
+	  $(PYTHON) -m pytest tests/ -q; RC=$$?; docker rm -f python-app-test-pg >/dev/null; exit $$RC
 
 grafana: ## Port-forward Grafana UI (admin password: see README)
 	kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80

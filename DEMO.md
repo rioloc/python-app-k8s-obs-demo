@@ -16,13 +16,20 @@ cat Dockerfile                      # walk through: slim image, non-root, 1 work
 docker build -t carmelor/python-ct-app:01-basic .   # explicit Docker command for the first build
 docker run --rm -p 8000:8000 carmelor/python-ct-app:01-basic &   # optional: run locally, curl /healthz
 kubectl apply -f manifests/namespace.yaml      # explicit kubectl commands first
+kubectl apply -f manifests/postgres.yaml       # PostgreSQL in namespace storage
+kubectl rollout status deployment/postgres -n storage
+kubectl create configmap python-app-migrations --from-file=migrations/ -n demo \
+  --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
 kubectl rollout status deployment/python-app -n demo
-kubectl get pods -n demo -o wide    # or K9s: explore the cluster
+kubectl get pods -n demo -o wide    # or K9s: explore the cluster; note the
+                                    # migrations sidecar in each python-app Pod
 kubectl scale deployment python-app --replicas=3 -n demo
 kubectl get pods -n demo -w         # watch new replicas become Ready
 kubectl apply -f manifests/traffic.yaml
 kubectl logs -n demo deploy/traffic-generator --tail 10   # different hostnames per request
+# pagination: kubectl run curl -n demo --rm -it --image=curlimages/curl:8.11.1 --restart=Never -- \
+#   curl 'http://python-app.demo.svc.cluster.local:8000/orders?offset=40&limit=10'
 ```
 
 ## 2. Application observability (~6 min, branch 02-observability)

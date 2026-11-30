@@ -1,9 +1,10 @@
 # Deploy Python App in Kubernetes — demo repository
 
 Supporting repository for a 30-minute, demo-driven meetup talk. A small FastAPI
-order service is containerized, deployed to a local Kubernetes cluster
-(kind), instrumented for observability, and then broken on purpose to
-demonstrate alerting, diagnosis and rollback.
+order service — backed by PostgreSQL in a separate `storage` namespace,
+migrated at Pod startup by a sidecar — is containerized, deployed to a local
+Kubernetes cluster (kind), instrumented for observability, and then broken on
+purpose to demonstrate alerting, diagnosis and rollback.
 
 ## Talk structure (branches)
 
@@ -99,10 +100,29 @@ make clean                                                # delete ONLY the pyth
 The Deployment manifest deliberately omits `spec.replicas` (default 1) so CLI
 scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
+## Architecture notes (PostgreSQL)
+
+- PostgreSQL runs in namespace `storage` (`manifests/postgres.yaml`), reached
+  by the app via Service DNS `postgres.storage.svc.cluster.local:5432`.
+- SQL migrations live in `migrations/`; `make deploy` builds the
+  `python-app-migrations` ConfigMap from that directory.
+- A native sidecar (`initContainers` entry with `restartPolicy: Always`,
+  k8s >= 1.28) applies the migrations **before** the app container starts,
+  then idles. Seed data: the original three sample orders plus generated ones
+  (ids 1-50).
+- `GET /orders` paginates server-side: `?offset=0&limit=20` (limit 1-100).
+- `/readyz` also verifies the database; `/healthz` stays minimal.
+- Demo credentials (`orders/orders`) are in the manifests, local cluster only.
+- `make test` starts a disposable PostgreSQL container, applies migrations
+  and runs pytest against it.
+
 ## Troubleshooting
 
 - **Pod `ImagePullBackOff`**: check Docker Hub reachability; images are pulled
   from `carmelor/python-ct-app` (public, no pull secret needed).
+- **Pod stuck NotReady**: `/readyz` checks Postgres — see
+  `kubectl get pods -n storage` and the migrations sidecar logs
+  (`kubectl logs -n demo <pod> -c migrations`).
 - **Dashboard metrics empty**: check branch is `02-observability`/`03-failure`,
   and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
   replicas.
