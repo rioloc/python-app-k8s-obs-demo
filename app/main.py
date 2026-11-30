@@ -5,7 +5,7 @@ import socket
 import time
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from prometheus_client import make_asgi_app
 from pydantic import BaseModel, Field
 
@@ -79,13 +79,38 @@ def list_orders():
     return SAMPLE_ORDERS
 
 
+# INTENTIONAL REGRESSION (demo bug, branch 03 only): ids come from a
+# monotonic counter, so the failure pattern is stable regardless of which
+# orders succeed.
+_order_seq = 3
+
+
+def _next_order_id() -> str:
+    global _order_seq
+    _order_seq += 1
+    return f"ord-{_order_seq:06d}"
+
+
 @app.post("/orders", status_code=201)
 def create_order(order: OrderRequest):
     # Intentionally minimal: an in-memory list and a sequential id keep
     # the demo deterministic and readable on a projector.
-    order_id = f"ord-{len(SAMPLE_ORDERS) + 1:06d}"
-    created = {"id": order_id, **order.model_dump()}
-    SAMPLE_ORDERS.append(created)
+    order_id = _next_order_id()
+    try:
+        # INTENTIONAL REGRESSION (demo bug): the new "checksum validation"
+        # rejects every 4th order id (~25% of requests, deterministically).
+        # It is based on the order id, not on random input, so the traffic
+        # generator reliably triggers it. Health checks still pass because
+        # only this code path is affected.
+        if _order_seq % 4 == 0:
+            raise ValueError("order checksum validation failed")
+            raise ValueError("order checksum validation failed")
+        created = {"id": order_id, **order.model_dump()}
+        SAMPLE_ORDERS.append(created)
+    except ValueError:
+        # Structured context makes the cause findable in Loki.
+        logger.exception("order_processing_failed", order_id=order_id, customer=order.customer)
+        raise HTTPException(status_code=500, detail="internal error processing order")
     logger.info("order_created", order_id=order_id, customer=order.customer, item=order.item)
     return created
 
