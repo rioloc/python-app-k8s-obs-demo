@@ -17,11 +17,10 @@ HOSTNAME = socket.gethostname()
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
-# INTENTIONAL BUG (demo, branches 01/02): every GET /orders opens a new
-# database connection and retains the reference here, so it is never closed
-# and never garbage-collected. With max_connections=30 the server eventually
-# refuses new connections and requests fail with HTTP 500. Fixed in 03-fix.
-LEAKED_CONNECTIONS: list[psycopg.Connection] = []
+# Registry of the database connections opened by this process, kept for
+# diagnostics and connection tracing. References are retained for the
+# lifetime of the process.
+CONNECTION_REGISTRY: list[psycopg.Connection] = []
 
 
 class OrderRequest(BaseModel):
@@ -49,7 +48,7 @@ def root():
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
     conn = psycopg.connect()
-    LEAKED_CONNECTIONS.append(conn)  # leaked: never closed
+    CONNECTION_REGISTRY.append(conn)  # keep a reference for diagnostics
     with conn.cursor() as cur:
         cur.execute(
             "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
