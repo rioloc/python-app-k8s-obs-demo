@@ -23,3 +23,17 @@ ON CONFLICT (id) DO NOTHING;
 
 -- Continue the identity sequence after the explicit seed ids.
 SELECT setval(pg_get_serial_sequence('orders', 'id'), (SELECT max(id) FROM orders));
+
+-- Non-superuser application account: the app connects as appuser, the
+-- migrations (run by the init container as the database owner) set this up.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'appuser') THEN
+        CREATE ROLE appuser LOGIN PASSWORD 'apppass';
+    END IF;
+END
+$$;
+GRANT CONNECT ON DATABASE orders TO appuser;
+GRANT USAGE ON SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO appuser;

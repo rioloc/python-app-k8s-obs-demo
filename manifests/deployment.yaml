@@ -29,8 +29,8 @@ spec:
           imagePullPolicy: Always
           command: ["python", "-m", "app.migrate"]
           env:
-            # Migrations go DIRECTLY to postgres: DDL must not cross a
-            # transaction-mode pooler.
+            # Migrations run as the database owner (superuser): they create
+            # the schema and the non-superuser appuser account.
             - name: PGHOST
               value: postgres.storage.svc.cluster.local
             - name: PGPORT
@@ -53,17 +53,18 @@ spec:
           image: carmelor/python-ct-app:01-basic
           imagePullPolicy: Always
           env:
-            # The app reaches PostgreSQL through PgBouncer.
+            # The app connects directly to PostgreSQL as the non-superuser
+            # application account (created by the migrations).
             - name: PGHOST
-              value: pgbouncer.storage.svc.cluster.local
+              value: postgres.storage.svc.cluster.local
             - name: PGPORT
-              value: "6432"
+              value: "5432"
             - name: PGDATABASE
               value: orders
             - name: PGUSER
-              value: orders
+              value: appuser
             - name: PGPASSWORD
-              value: orders
+              value: apppass
           ports:
             - name: http
               containerPort: 8000

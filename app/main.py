@@ -1,15 +1,15 @@
 """Small FastAPI order service used for the 'Deploy Python App in Kubernetes' demo.
 
-Orders live in PostgreSQL (namespace storage) behind PgBouncer; the app keeps
-a small connection pool per Pod and reaches the database at
-pgbouncer.storage.svc.cluster.local:6432 (see the Deployment manifest).
+Orders live in PostgreSQL (namespace storage), reached directly through its
+Service at postgres.storage.svc.cluster.local:5432 with the non-superuser
+appuser account. The app connects as the database owner during migrations.
 """
 
 import os
 import socket
 
+import psycopg
 from fastapi import FastAPI, Query
-from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 APP_VERSION = os.getenv("APP_VERSION", "dev")
@@ -17,31 +17,22 @@ HOSTNAME = socket.gethostname()
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
-# One connection pool per Pod: min_size connections are kept alive in the
-# background and each request checks one out. Connection parameters (PGHOST
-# etc.) come from the Deployment manifest, pointing at pgbouncer.
-POOL = ConnectionPool(
-    min_size=2,
-    max_size=4,
-    open=True,
-    timeout=3,  # max wait for a connection before failing the request
-    kwargs={"connect_timeout": 2},
-)
-
-
-def db():
-    return POOL.connection()
-
-
-def _row_to_order(row) -> dict:
-    oid, customer, item, quantity = row
-    return {"id": f"ord-{oid:06d}", "customer": customer, "item": item, "quantity": quantity}
+# INTENTIONAL BUG (demo, branches 01/02): every GET /orders opens a new
+# database connection and retains the reference here, so it is never closed
+# and never garbage-collected. With max_connections=30 the server eventually
+# refuses new connections and requests fail with HTTP 500. Fixed in 03-fix.
+LEAKED_CONNECTIONS: list[psycopg.Connection] = []
 
 
 class OrderRequest(BaseModel):
     customer: str = Field(min_length=1, max_length=64)
     item: str = Field(min_length=1, max_length=64)
     quantity: int = Field(gt=0, le=100)
+
+
+def _row_to_order(row) -> dict:
+    oid, customer, item, quantity = row
+    return {"id": f"ord-{oid:06d}", "customer": customer, "item": item, "quantity": quantity}
 
 
 @app.get("/")
@@ -57,28 +48,31 @@ def root():
 @app.get("/orders")
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
-    with db() as conn, conn.cursor() as cur:
+    conn = psycopg.connect()
+    LEAKED_CONNECTIONS.append(conn)  # leaked: never closed
+    with conn.cursor() as cur:
         cur.execute(
             "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
             (offset, limit),
         )
-        return [_row_to_order(r) for r in cur.fetchall()]
+        rows = cur.fetchall()
+    return [_row_to_order(r) for r in rows]
 
 
 @app.post("/orders", status_code=201)
 def create_order(order: OrderRequest):
-    with db() as conn, conn.cursor() as cur:
+    # Correct usage for contrast: a context manager closes the connection.
+    with psycopg.connect() as conn, conn.cursor() as cur:
         with conn.transaction():
             cur.execute(
                 "INSERT INTO orders (customer, item, quantity) VALUES (%s, %s, %s) RETURNING id",
                 (order.customer, order.item, order.quantity),
             )
             (oid,) = cur.fetchone()
-        return _row_to_order((oid, order.customer, order.item, order.quantity))
+    return _row_to_order((oid, order.customer, order.item, order.quantity))
 
 
-# Health checks are minimal on purpose: the app process itself is stateless
-# from the Pod's point of view. A saturated PgBouncer pool must NOT turn
+# Health checks are minimal on purpose: connection exhaustion must NOT turn
 # Pods NotReady — the failure has to surface as 5xx on business requests,
 # where the 02-observability instrumentation and alerts can see it.
 @app.get("/healthz")

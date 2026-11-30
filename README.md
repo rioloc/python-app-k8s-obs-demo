@@ -10,9 +10,9 @@ purpose to demonstrate alerting, diagnosis and rollback.
 
 | Branch | Content | Image tag |
 |---|---|---|
-| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet). Latent issue: PgBouncer sized for 3 replicas | `carmelor/python-ct-app:01-basic` |
-| `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule. Scaling to 5 replicas exposes the latent PgBouncer pool saturation: 5xx spike, `PythonAppHighErrorRate` fires | `carmelor/python-ct-app:02-observability` |
-| `03-fix` | Fix the PgBouncer pool sizing (`max_client_conn` 10 → 100); config-only change, app code identical to 02 | `carmelor/python-ct-app:03-fix` |
+| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet). Latent bug: GET /orders leaks one database connection per request | `carmelor/python-ct-app:01-basic` |
+| `02-observability` | structlog JSON logs, Prometheus metrics (including open DB connections and DB errors), ServiceMonitor, PrometheusRule. Under traffic the leak exhausts `max_connections=30`: 5xx spike, `PythonAppHighErrorRate` fires | `carmelor/python-ct-app:02-observability` |
+| `03-fix` | Fix the connection leak with psycopg context managers (connections always closed) | `carmelor/python-ct-app:03-fix` |
 
 Branches are cumulative: `01-basic` → `02-observability` → `03-fix`.
 Verify with:
@@ -107,11 +107,11 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 ## Architecture notes (PostgreSQL)
 
-- PostgreSQL runs in namespace `storage` (`manifests/postgres.yaml`), fronted
-  by PgBouncer (`manifests/pgbouncer.yaml`); the app connects to
-  `pgbouncer.storage.svc.cluster.local:6432` and keeps a small connection
-  pool per Pod (min 2, max 4). The migrations sidecar talks to postgres
-  directly — DDL must not cross a transaction-mode pooler.
+- PostgreSQL runs in namespace `storage` (`manifests/postgres.yaml`), reached
+  directly at `postgres.storage.svc.cluster.local:5432` with `max_connections=30`
+  (demo-tuned so the leak exhausts the server quickly). The app connects as
+  the non-superuser `appuser` account; migrations run as the database owner
+  and create `appuser` with the minimum required privileges.
 - SQL migrations live in `migrations/` and are **baked into the app image**.
 - An init container runs `python -m app.migrate` (same image as the app)
   **before** the app container starts; the SQL is idempotent, so it is safe
@@ -127,11 +127,11 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 - **Pod `ImagePullBackOff`**: check Docker Hub reachability; images are pulled
   from `carmelor/python-ct-app` (public, no pull secret needed).
-- **5xx spike after scaling up (branches 01/02)**: the latent misconfiguration —
-  PgBouncer `max_client_conn` is sized for 3 replicas. New Pods serve 500s
-  (`PoolTimeout` in the app logs, `no more connections allowed
-  (max_client_conn)` in `kubectl logs -n storage deploy/pgbouncer`). Fixed on
-  branch `03-fix`.
+- **5xx spike under traffic (branches 01/02)**: the intentional connection
+  leak — every GET /orders opens and retains a connection. Confirm in
+  PostgreSQL: `kubectl exec -n storage deploy/postgres -- psql -U orders -d
+  orders -c "SELECT count(*) FROM pg_stat_activity"` climbing to 30, then
+  `FATAL: sorry, too many clients already` in the app logs. Fixed on `03-fix`.
 - **Dashboard metrics empty**: check branch is `02-observability`/`03-fix`,
   and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
   replicas.

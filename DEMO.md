@@ -46,44 +46,54 @@ curl localhost:8000/metrics                   # raw Prometheus exposition
 In Grafana (dashboard "Python Application Overview"): request rate, p95
 latency, requests per Pod. In Loki (`Explore`): `{namespace="demo"} | json`.
 
+Leave the traffic generator running: the *Open database connections* panel
+climbs steadily — one leaked connection per GET /orders.
+
 ## 3. Troubleshooting & recovery (~5 min, branch 02 → 03-fix)
 
-The problem is hidden at 3 replicas and has existed since branch 01: PgBouncer
-was sized for the current replica count. Observability is what exposes it.
+The bug has existed since branch 01: every GET /orders opens a database
+connection and retains it. It only bites under enough traffic.
 
 ```bash
-# still on 02-observability: scale up and watch it break
-kubectl scale deployment python-app --replicas=5 -n demo
-kubectl get pods -n demo            # all 5 Ready — the failure is sneakier
-kubectl logs -n demo <new-pod> -c python-app | tail    # 500s: PoolTimeout
+# still on 02-observability, traffic generator running
+kubectl exec -n storage deploy/postgres -- psql -U orders -d orders \
+  -c "SELECT count(*), state FROM pg_stat_activity WHERE datname='orders' GROUP BY state"
+# count climbs to ~30 (max_connections=30), mostly 'idle' — connections
+# nobody closes. Then requests start failing:
+kubectl logs -n demo deploy/traffic-generator --tail 5
 ```
 
-In Grafana (Python Application Overview): *Order creation error rate* climbs —
-the two new Pods cannot open their connection pool, so every request they
-serve fails. `PythonAppHighErrorRate` fires (~30-45s: rule evaluation every
-5s + for: 30s + 1m rate window). Diagnose:
+In Grafana: *Open database connections* plateaus at the limit, *Database
+connection errors* starts counting, and the HTTP 5xx error rate jumps to
+~60% — `PythonAppHighErrorRate` fires (rule every 5s + for: 30s + 1m rate
+window). Probes stay green: the failure only affects business requests.
 
-```bash
-kubectl logs -n storage deploy/pgbouncer   # no more connections allowed (max_client_conn)
-kubectl get deploy pgbouncer -n storage -o yaml | grep -A2 MAX_CLIENT_CONN   # 10
+Diagnose in Loki (`Explore`):
+
+```logql
+{namespace="demo", app="python-app"} | json | level = "error"
 ```
 
-Each app Pod holds 2 pooled client connections; 5 Pods need 10+ slots and
-`max_client_conn` is 10. The fix is one line of configuration:
+→ structured `database_connection_error` events with
+`FATAL: sorry, too many clients already`.
+
+The fix is a psycopg context manager (connections always closed):
 
 ```bash
 git checkout 03-fix
-git diff 02-observability -- manifests/pgbouncer.yaml   # max_client_conn 10 -> 100
-make build                                               # carmelor/python-ct-app:03-fix
+git diff 02-observability -- app/main.py        # the context-manager fix
+make build                                     # carmelor/python-ct-app:03-fix
 make push
 make deploy
-kubectl rollout status deployment/python-app -n demo    # 5/5 Ready, 500s gone
+kubectl rollout status deployment/python-app -n demo
 ```
 
-The 1-minute rate window needs ~60-90s to drain; the alert resolves after
-that plus the `for` period. Note for the audience: the bug was invisible on
-branch 01 — without metrics and alerts, the 5xx spike would only surface as
-user complaints.
+After the rollout the leaked connections disappear with the old Pods:
+*Open database connections* stays near zero, the 5xx rate drops and the
+alert resolves once the 1m rate window drains (~60-90s) plus `for: 30s`.
+Note for the audience: the bug was invisible on branch 01 — without metrics
+and logs, connection exhaustion surfaces only as unexplained user-facing
+errors.
 
 ## Timing
 
