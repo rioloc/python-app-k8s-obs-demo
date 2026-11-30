@@ -24,7 +24,7 @@ spec:
       containers:
         - name: python-app
           # Tag is bumped per branch: v1 (01-basic), v2 (02-observability), v3 (03-failure).
-          image: python-app:v1
+          image: python-app:v2
           # Images are loaded locally into kind; never pull from a registry.
           imagePullPolicy: IfNotPresent
           ports:

@@ -41,7 +41,7 @@ load: ## Load the current image into kind
 
 deploy: ## Apply namespace and application manifests (namespace first)
 	kubectl apply -f manifests/namespace.yaml
-	kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
+	kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml -f manifests/servicemonitor.yaml -f manifests/prometheusrule.yaml
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
 traffic: ## Start the in-cluster traffic generator
