@@ -12,7 +12,7 @@ purpose to demonstrate alerting, diagnosis and rollback.
 |---|---|---|
 | `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet) | `carmelor/python-ct-app:01-basic` |
 | `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule | `carmelor/python-ct-app:02-observability` |
-| `03-failure` | Deterministic ~25% HTTP 500 regression in order processing, kept detectable by the v2 instrumentation | `carmelor/python-ct-app:03-failure` |
+| `03-failure` | Undersized PgBouncer connection pool: scaling the app beyond ~4 replicas saturates `max_client_conn`, new Pods never become Ready | `carmelor/python-ct-app:03-failure` |
 
 Branches are cumulative: `01-basic` → `02-observability` → `03-failure`.
 Verify with:
@@ -107,8 +107,11 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 ## Architecture notes (PostgreSQL)
 
-- PostgreSQL runs in namespace `storage` (`manifests/postgres.yaml`), reached
-  by the app via Service DNS `postgres.storage.svc.cluster.local:5432`.
+- PostgreSQL runs in namespace `storage` (`manifests/postgres.yaml`), fronted
+  by PgBouncer (`manifests/pgbouncer.yaml`); the app connects to
+  `pgbouncer.storage.svc.cluster.local:6432` and keeps a small connection
+  pool per Pod (min 2, max 4). The migrations sidecar talks to postgres
+  directly — DDL must not cross a transaction-mode pooler.
 - SQL migrations live in `migrations/`; `make deploy` builds the
   `python-app-migrations` ConfigMap from that directory.
 - A native sidecar (`initContainers` entry with `restartPolicy: Always`,
@@ -125,9 +128,10 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 - **Pod `ImagePullBackOff`**: check Docker Hub reachability; images are pulled
   from `carmelor/python-ct-app` (public, no pull secret needed).
-- **Pod stuck NotReady**: `/readyz` checks Postgres — see
-  `kubectl get pods -n storage` and the migrations sidecar logs
-  (`kubectl logs -n demo <pod> -c migrations`).
+- **Pod stuck NotReady after scaling up**: on branch `03-failure` this is the
+  intentional regression — PgBouncer `max_client_conn` is too small
+  (`kubectl logs -n storage deploy/pgbouncer`, app logs show
+  `no more connections allowed (max_client_conn)`).
 - **Dashboard metrics empty**: check branch is `02-observability`/`03-failure`,
   and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
   replicas.

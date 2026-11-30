@@ -1,14 +1,15 @@
 """Small FastAPI order service used for the 'Deploy Python App in Kubernetes' demo.
 
-Orders live in PostgreSQL (namespace storage); connection parameters come
-from the standard PG* environment variables set in the Deployment manifest.
+Orders live in PostgreSQL (namespace storage) behind PgBouncer; the app keeps
+a small connection pool per Pod and reaches the database at
+pgbouncer.storage.svc.cluster.local:6432 (see the Deployment manifest).
 """
 
 import os
 import socket
 
-import psycopg
 from fastapi import FastAPI, HTTPException, Query
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 APP_VERSION = os.getenv("APP_VERSION", "dev")
@@ -16,11 +17,20 @@ HOSTNAME = socket.gethostname()
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
+# One connection pool per Pod: min_size connections are kept alive in the
+# background and each request checks one out. Connection parameters (PGHOST
+# etc.) come from the Deployment manifest, pointing at pgbouncer.
+POOL = ConnectionPool(
+    min_size=2,
+    max_size=4,
+    open=True,
+    timeout=3,  # max wait for a connection before failing the request
+    kwargs={"connect_timeout": 2},
+)
+
 
 def db():
-    # psycopg (libpq) reads PGHOST/PGPORT/PGDATABASE/PGUSER/PGPASSWORD from
-    # the environment; per-request connections keep the demo simple.
-    return psycopg.connect()
+    return POOL.connection()
 
 
 def _row_to_order(row) -> dict:

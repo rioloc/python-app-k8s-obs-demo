@@ -45,9 +45,11 @@ build: ## Build the image for the current branch ($(IMAGE):$(TAG))
 push: ## Push the current image to Docker Hub
 	docker push $(IMAGE):$(TAG)
 
-deploy: ## Apply storage (PostgreSQL) and application manifests, namespace first
+deploy: ## Apply storage (PostgreSQL, PgBouncer) and application manifests
 	kubectl apply -f manifests/postgres.yaml
 	kubectl wait --for=condition=Available deployment/postgres -n storage --timeout=180s
+	kubectl apply -f manifests/pgbouncer.yaml
+	kubectl wait --for=condition=Available deployment/pgbouncer -n storage --timeout=180s
 	kubectl apply -f manifests/namespace.yaml
 	kubectl create configmap python-app-migrations --from-file=migrations/ \
 	  -n demo --dry-run=client -o yaml | kubectl apply -f -

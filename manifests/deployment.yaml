@@ -38,7 +38,9 @@ spec:
               psql -v ON_ERROR_STOP=1 -f /migrations/001_init.sql
               echo "migrations applied"
               exec tail -f /dev/null
-          env: &pg-env
+          env:
+            # Migrations go DIRECTLY to postgres: DDL must not cross a
+            # transaction-mode pooler.
             - name: PGHOST
               value: postgres.storage.svc.cluster.local
             - name: PGPORT
@@ -63,7 +65,18 @@ spec:
         - name: python-app
           image: carmelor/python-ct-app:01-basic
           imagePullPolicy: Always
-          env: *pg-env
+          env:
+            # The app reaches PostgreSQL through PgBouncer.
+            - name: PGHOST
+              value: pgbouncer.storage.svc.cluster.local
+            - name: PGPORT
+              value: "6432"
+            - name: PGDATABASE
+              value: orders
+            - name: PGUSER
+              value: orders
+            - name: PGPASSWORD
+              value: orders
           ports:
             - name: http
               containerPort: 8000
