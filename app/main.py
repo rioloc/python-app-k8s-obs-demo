@@ -8,7 +8,7 @@ pgbouncer.storage.svc.cluster.local:6432 (see the Deployment manifest).
 import os
 import socket
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Query
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
@@ -77,8 +77,10 @@ def create_order(order: OrderRequest):
         return _row_to_order((oid, order.customer, order.item, order.quantity))
 
 
-# Liveness stays minimal (is the process alive); readiness now also verifies
-# the database dependency, so a Pod is only Ready once Postgres answers.
+# Health checks are minimal on purpose: the app process itself is stateless
+# from the Pod's point of view. A saturated PgBouncer pool must NOT turn
+# Pods NotReady — the failure has to surface as 5xx on business requests,
+# where the 02-observability instrumentation and alerts can see it.
 @app.get("/healthz")
 def healthz():
     return {"status": "ok"}
@@ -86,9 +88,4 @@ def healthz():
 
 @app.get("/readyz")
 def readyz():
-    try:
-        with db() as conn, conn.cursor() as cur:
-            cur.execute("SELECT 1")
-    except Exception:
-        raise HTTPException(status_code=503, detail="database not ready")
     return {"status": "ok"}

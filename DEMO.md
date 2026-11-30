@@ -48,51 +48,44 @@ curl localhost:8000/metrics                   # raw Prometheus exposition
 In Grafana (dashboard "Python Application Overview"): request rate, p95
 latency, requests per Pod. In Loki (`Explore`): `{namespace="demo"} | json`.
 
-## 3. Troubleshooting & recovery (~5 min, branch 03-failure)
+## 3. Troubleshooting & recovery (~5 min, branch 02 → 03-fix)
 
-The bug is hidden at 3 replicas: everything looks healthy. It appears only
-when scaling up.
+The problem is hidden at 3 replicas and has existed since branch 01: PgBouncer
+was sized for the current replica count. Observability is what exposes it.
 
 ```bash
-git checkout 03-failure
-git diff 02-observability -- manifests/pgbouncer.yaml   # the undersized pool
-make build                                             # carmelor/python-ct-app:03-failure
+# still on 02-observability: scale up and watch it break
+kubectl scale deployment python-app --replicas=5 -n demo
+kubectl get pods -n demo            # all 5 Ready — the failure is sneakier
+kubectl logs -n demo <new-pod> -c python-app | tail    # 500s: PoolTimeout
+```
+
+In Grafana (Python Application Overview): *Order creation error rate* climbs —
+the two new Pods cannot open their connection pool, so every request they
+serve fails. `PythonAppHighErrorRate` fires (~30-45s: rule evaluation every
+5s + for: 30s + 1m rate window). Diagnose:
+
+```bash
+kubectl logs -n storage deploy/pgbouncer   # no more connections allowed (max_client_conn)
+kubectl get deploy pgbouncer -n storage -o yaml | grep -A2 MAX_CLIENT_CONN   # 10
+```
+
+Each app Pod holds 2 pooled client connections; 5 Pods need 10+ slots and
+`max_client_conn` is 10. The fix is one line of configuration:
+
+```bash
+git checkout 03-fix
+git diff 02-observability -- manifests/pgbouncer.yaml   # max_client_conn 10 -> 100
+make build                                               # carmelor/python-ct-app:03-fix
 make push
 make deploy
-kubectl scale deployment python-app --replicas=5 -n demo
-kubectl get pods -n demo -w        # the two NEW replicas never become Ready
+kubectl rollout status deployment/python-app -n demo    # 5/5 Ready, 500s gone
 ```
 
-The app keeps 2 pooled connections per Pod; branch 03 shrinks PgBouncer's
-`max_client_conn` to 10, so the 5th Pod cannot open its pool:
-
-```bash
-kubectl logs -n demo <new-pod> -c python-app   # PoolTimeout
-kubectl logs -n storage deploy/pgbouncer       # no more connections allowed (max_client_conn)
-```
-
-In Grafana (Python Application Overview): *Ready versus desired replicas*
-diverges — kube-state-metrics shows available < desired. The alert
-`PythonAppReplicasUnavailable` fires (for: 1m). Existing Pods keep serving:
-the failure is specific to new replicas, which is what makes it sneaky.
-
-Recover (choose one):
-
-```bash
-# A) scale back down (quick fix — saturation disappears)
-kubectl scale deployment python-app --replicas=3 -n demo
-
-# B) roll back the pgbouncer sizing to the healthy v2 values
-kubectl rollout undo deployment/pgbouncer -n storage
-kubectl rollout status deployment/pgbouncer -n storage
-# then delete the NotReady pods (or restart the deployment) so they retry:
-kubectl rollout restart deployment/python-app -n demo
-kubectl rollout status deployment/python-app -n demo   # 5/5 Ready
-```
-
-Note for the audience: after a manual `rollout undo`, the v3 manifest in Git
-is ahead of the cluster — in a real GitOps workflow the declarative source
-must be reconciled (revert the commit). We deliberately do not re-apply v3.
+The 1-minute rate window needs ~60-90s to drain; the alert resolves after
+that plus the `for` period. Note for the audience: the bug was invisible on
+branch 01 — without metrics and alerts, the 5xx spike would only surface as
+user complaints.
 
 ## Timing
 

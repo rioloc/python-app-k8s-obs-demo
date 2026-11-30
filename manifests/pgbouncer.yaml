@@ -38,12 +38,15 @@ spec:
               value: orders
             - name: PGBOUNCER_POOL_MODE
               value: transaction
-            # Healthy sizing: comfortably serves several application replicas
-            # (each Pod keeps 2 pooled client connections, see deployment.yaml).
+            # "Right-sized" for the current 3 replicas: each app Pod keeps
+            # 2 pooled client connections (see deployment.yaml), so 10 client
+            # slots are plenty — until someone scales the Deployment up.
+            # This latent misconfiguration is discovered on 02-observability
+            # and fixed on 03-fix.
             - name: PGBOUNCER_MAX_CLIENT_CONN
-              value: "100"
+              value: "10"
             - name: PGBOUNCER_DEFAULT_POOL_SIZE
-              value: "20"
+              value: "2"
           resources:
             requests:
               cpu: 10m

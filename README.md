@@ -10,19 +10,19 @@ purpose to demonstrate alerting, diagnosis and rollback.
 
 | Branch | Content | Image tag |
 |---|---|---|
-| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet) | `carmelor/python-ct-app:01-basic` |
-| `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule | `carmelor/python-ct-app:02-observability` |
-| `03-failure` | Undersized PgBouncer connection pool: scaling the app beyond ~4 replicas saturates `max_client_conn`, new Pods never become Ready | `carmelor/python-ct-app:03-failure` |
+| `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet). Latent issue: PgBouncer sized for 3 replicas | `carmelor/python-ct-app:01-basic` |
+| `02-observability` | structlog JSON logs, Prometheus metrics, ServiceMonitor, PrometheusRule. Scaling to 5 replicas exposes the latent PgBouncer pool saturation: 5xx spike, `PythonAppHighErrorRate` fires | `carmelor/python-ct-app:02-observability` |
+| `03-fix` | Fix the PgBouncer pool sizing (`max_client_conn` 10 → 100); config-only change, app code identical to 02 | `carmelor/python-ct-app:03-fix` |
 
-Branches are cumulative: `01-basic` → `02-observability` → `03-failure`.
+Branches are cumulative: `01-basic` → `02-observability` → `03-fix`.
 Verify with:
 
 ```bash
 git merge-base --is-ancestor 01-basic 02-observability && echo ok
-git merge-base --is-ancestor 02-observability 03-failure && echo ok
+git merge-base --is-ancestor 02-observability 03-fix && echo ok
 git diff 01-basic 02-observability -- app/ manifests/   # the observability diff
-git diff 02-observability 03-failure -- app/ manifests/ # the bug diff
-git diff 01-basic 03-failure -- infra/                   # must be empty: infra is identical
+git diff 02-observability 03-fix -- manifests/         # the fix diff
+git diff 01-basic 03-fix -- infra/                      # must be empty: infra is identical
 ```
 
 Note: the Grafana dashboard JSON (`infra/monitoring/grafana/dashboards/python-app.json`)
@@ -66,7 +66,7 @@ branch), so `make deploy` pulls them directly — no `kind load` needed. To
 ```bash
 git checkout 01-basic && make build && make push
 git checkout 02-observability && make build && make push
-git checkout 03-failure && make build && make push
+git checkout 03-fix && make build && make push
 ```
 
 Optional: use `git worktree add ../demo-02 02-observability` etc. to keep all
@@ -128,11 +128,12 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 - **Pod `ImagePullBackOff`**: check Docker Hub reachability; images are pulled
   from `carmelor/python-ct-app` (public, no pull secret needed).
-- **Pod stuck NotReady after scaling up**: on branch `03-failure` this is the
-  intentional regression — PgBouncer `max_client_conn` is too small
-  (`kubectl logs -n storage deploy/pgbouncer`, app logs show
-  `no more connections allowed (max_client_conn)`).
-- **Dashboard metrics empty**: check branch is `02-observability`/`03-failure`,
+- **5xx spike after scaling up (branches 01/02)**: the latent misconfiguration —
+  PgBouncer `max_client_conn` is sized for 3 replicas. New Pods serve 500s
+  (`PoolTimeout` in the app logs, `no more connections allowed
+  (max_client_conn)` in `kubectl logs -n storage deploy/pgbouncer`). Fixed on
+  branch `03-fix`.
+- **Dashboard metrics empty**: check branch is `02-observability`/`03-fix`,
   and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
   replicas.
 - **Loki logs missing**: `kubectl logs -n monitoring -l app.kubernetes.io/name=fluent-bit`.
