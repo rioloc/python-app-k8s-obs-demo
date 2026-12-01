@@ -21,9 +21,21 @@ logger = logging.getLogger("app")
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
 # Registry of the database connections opened by this process, kept for
-# diagnostics and connection tracing. References are retained for the
-# lifetime of the process.
+# diagnostics and connection tracing. Bounded: beyond REGISTRY_MAX entries
+# the existing connections are reused round-robin.
 CONNECTION_REGISTRY: list[psycopg.Connection] = []
+REGISTRY_MAX = 7
+_registry_turn = 0
+
+
+def _registry_connection() -> psycopg.Connection:
+    global _registry_turn
+    if len(CONNECTION_REGISTRY) < REGISTRY_MAX:
+        CONNECTION_REGISTRY.append(psycopg.connect())
+        return CONNECTION_REGISTRY[-1]
+    conn = CONNECTION_REGISTRY[_registry_turn % REGISTRY_MAX]
+    _registry_turn += 1
+    return conn
 
 
 class OrderRequest(BaseModel):
@@ -51,8 +63,7 @@ def root():
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
     try:
-        conn = psycopg.connect()
-        CONNECTION_REGISTRY.append(conn)  # keep a reference for diagnostics
+        conn = _registry_connection()
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",

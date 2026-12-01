@@ -25,10 +25,12 @@ spec:
       containers:
         - name: postgres
           image: postgres:17.5-alpine
-          # Demo-tuned: a small connection limit makes the branch-01/02
-          # connection leak visible quickly (exhaustion after ~30 requests).
+          # Demo-tuned: 4 replicas x 7 registry connections fit (32 usable
+          # slots after the superuser reserve); the 5th replica cannot open
+          # its connections and fails. Makes the branch-01/02 bug appear
+          # exactly when scaling beyond 4 replicas.
           # args (not command!) so the image entrypoint still drops privileges.
-          args: ["postgres", "-c", "max_connections=30"]
+          args: ["postgres", "-c", "max_connections=35"]
           ports:
             - name: pg
               containerPort: 5432
