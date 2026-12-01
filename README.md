@@ -39,11 +39,13 @@ git diff main fix/connection-leak --stat   # only app/main.py + tests
   (`FATAL: sorry, too many clients already`), until the first leaked sessions
   hit the 10 s idle timeout and free their slots — a sustained **sawtooth of
   intermittent 5xx** with no Pod restarts.
-- `manifests/slowtraffic.yaml` is the calm baseline: the same generator at
-  5 requests every 15 s (~0.33 req/s) — slower than the 10 s idle timeout, so
-  leaked sessions are reaped before the next burst and **no errors occur**.
-  It runs as its own Deployment (`slow-traffic-generator`), so it can coexist
-  with (or precede) the fast one.
+- `manifests/traffic-generator/traffic-generator.yaml` is the single in-cluster Python
+  generator (Deployment `traffic-generator`, one Pod per simulated user:
+  random think time + a session of sequential requests, all tuned via the
+  `traffic-generator-config` ConfigMap). The calm baseline is the same
+  Deployment with users thinking 10-15 s (~0.33 req/s) — slower than the
+  10 s idle timeout, so leaked sessions are reaped before the next burst and
+  **no errors occur**; `make traffic` just switches think time to 0.5-1 s.
 - Health probes (`/healthz`, `/readyz`) stay minimal on purpose: all Pods
   remain Running and Ready; the failure surfaces only on business requests,
   where metrics and alerts can see it. `db_connection_errors_total`,

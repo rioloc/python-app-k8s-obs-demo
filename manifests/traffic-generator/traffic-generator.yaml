@@ -1,0 +1,64 @@
+# In-cluster traffic generator: calls the Service DNS name so requests
+# actually traverse the Service and spread across all Pods. Runs the same
+# image as the app (app/traffic_generator.py, stdlib only).
+#
+# Each Pod is one simulated user (think time + a session of sequential
+# requests). User count = Deployment replicas:
+#   kubectl scale -n demo deploy/traffic-generator --replicas=10
+#
+# All tuning lives in the traffic-generator-config ConfigMap (envFrom):
+#   slow users: THINK_MIN=10 THINK_MAX=15. Each leaked PostgreSQL connection
+#         is reaped by idle_session_timeout (10s) before the user comes back,
+#         so NO errors occur -> stable "everything healthy" baseline.
+#   fast users: THINK_MIN=0.5 THINK_MAX=1. The 32 usable non-superuser slots
+#         fill quickly, idle_session_timeout reclaims them in a sawtooth ->
+#         sustained intermittent HTTP 500s, never a Pod restart.
+# Switch mode: kubectl patch cm traffic-generator-config -n demo \
+#   -p '{"data":{"THINK_MIN":"0.5","THINK_MAX":"1"}}' \
+#   && kubectl rollout restart deploy/traffic-generator -n demo
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: traffic-generator-config
+  namespace: demo
+  labels:
+    app: traffic-generator
+data:
+  TARGET: http://python-app.demo.svc.cluster.local:8000
+  THINK_MIN: "10" # min think time between sessions, seconds (slow default)
+  THINK_MAX: "15" # max think time between sessions, seconds
+  REQUESTS_PER_SESSION: "3" # sequential GETs per session (like a real user)
+  PAUSE_BETWEEN_REQUESTS: "0.5" # pause between requests in a session
+  POST_EVERY_SESSIONS: "5" # create an order every N sessions
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic-generator
+  namespace: demo
+  labels:
+    app: traffic-generator
+spec:
+  replicas: 3 # one simulated user per Pod; scale with kubectl scale
+  selector:
+    matchLabels:
+      app: traffic-generator
+  template:
+    metadata:
+      labels:
+        app: traffic-generator
+    spec:
+      containers:
+        - name: traffic-generator
+          image: carmelor/python-ct-app:main
+          envFrom:
+            - configMapRef:
+                name: traffic-generator-config
+          command: ["python", "-u", "-m", "app.traffic_generator"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 64Mi

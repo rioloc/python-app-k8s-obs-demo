@@ -23,8 +23,7 @@ kubectl apply -f manifests/namespace.yaml
 kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
 kubectl rollout status deployment/python-app -n demo    # 3 replicas
 kubectl get pods -n demo -o wide
-kubectl apply -f manifests/slowtraffic.yaml             # calm baseline: ~0.33 req/s
-kubectl rollout status deployment/slow-traffic-generator -n demo
+make slow-traffic                                     # calm baseline: 2 slow users, no errors
 kubectl port-forward -n demo svc/python-app 8000:8000 &
 curl localhost:8000/metrics                            # raw Prometheus exposition
 ```
@@ -41,19 +40,26 @@ kubectl exec -n storage deploy/postgres -- psql -U orders -d orders \
 
 ## 2. Watch the failure (~7 min)
 
-Start from the calm baseline: the slow generator opens 5 new connections
-every 15 s — slower than the 10 s idle timeout, so sessions are reaped
-before the next burst. Everything looks healthy (a few sessions, no errors).
+Start from the calm baseline (`make slow-traffic`): 2 simulated users in
+slow mode (think 10-15 s), each making a session of 3 requests — slower
+than the 10 s idle timeout, so leaked sessions are reaped before the user
+comes back. Everything looks healthy (a few sessions, no errors).
 
-Kick off the failure by deploying the fast generator (~5 req/s, one new
-PostgreSQL connection per request; it runs alongside the slow one):
+Kick off the failure with `make traffic`: 4 users in fast mode
+(think 0.5-1 s; each GET still opens one new PostgreSQL connection):
 
 ```bash
-kubectl apply -f manifests/traffic.yaml
-kubectl rollout status deployment/traffic-generator -n demo
+make traffic
 ```
 
-The 32 usable slots fill in ~7 s. Then PostgreSQL starts
+Saturation math: each fast user leaks ~3 connections every ~2.5 s
+(think ~0.75 s + a session of 3 GETs with pauses) ≈ 1.2-1.6 conn/s per
+user. At steady state roughly `rate x 10 s` connections are open (before
+idle_session_timeout reaps them), so the 32 usable slots saturate when the
+leak rate passes ~3.2 conn/s — that is **2-3 or more fast users**. With 4
+users the connection count pins right at the cap: a fraction of requests
+fails with 500, the rest still succeed — intermittent, realistic errors,
+no wall of red. PostgreSQL starts
 rejecting connections; 10 s later `idle_session_timeout` reclaims the first
 leaked sessions and requests succeed again — a sustained sawtooth.
 
@@ -78,7 +84,7 @@ In Grafana (dashboard "Python Application Overview"):
 - *Database connection utilization* sawtooths against the 35-connection cap.
 - *PostgreSQL sessions: idle vs active* — the leaked sessions are **idle**.
 - *HTTP 5xx error rate* spikes intermittently; `PythonAppHighErrorRate` fires.
-- *DB connections created* keeps climbing at ~5/s — one per request.
+- *DB connections created* keeps climbing at ~6/s — one per request.
 - *Database connection errors* counts the `too many clients` failures.
 
 Diagnose in Loki (`Explore`):

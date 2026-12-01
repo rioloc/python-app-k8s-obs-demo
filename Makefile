@@ -54,19 +54,25 @@ deploy: ## Apply storage (PostgreSQL) and application manifests
 	kubectl apply -f manifests/ -l app=python-app
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
-slow-traffic: ## Start the slow baseline traffic generator (~0.33 req/s, no failures)
-	kubectl apply -f manifests/slowtraffic.yaml
-	kubectl rollout status deployment/slow-traffic-generator -n $(NAMESPACE) --timeout=120s
+slow-traffic: ## Start the slow baseline traffic (2 users, think 10-15s, no failures)
+	kubectl apply -f manifests/traffic-generator/traffic-generator.yaml
+	kubectl patch cm traffic-generator-config -n $(NAMESPACE) -p '{"data":{"THINK_MIN":"10","THINK_MAX":"15"}}'
+	kubectl scale deployment/traffic-generator -n $(NAMESPACE) --replicas=2
+	kubectl rollout restart deployment/traffic-generator -n $(NAMESPACE)
+	kubectl rollout status deployment/traffic-generator -n $(NAMESPACE) --timeout=120s
 
-stop-slow-traffic: ## Stop the slow baseline traffic generator
-	kubectl delete -f manifests/slowtraffic.yaml --ignore-not-found
+stop-slow-traffic: ## Stop the traffic generator
+	kubectl delete -f manifests/traffic-generator/traffic-generator.yaml --ignore-not-found
 
-traffic: ## Start the in-cluster traffic generator (~5 req/s, triggers the failure)
-	kubectl apply -f manifests/traffic.yaml
+traffic: ## Start the fast traffic (2 users, think 0.5-1s, moderate intermittent 500s)
+	kubectl apply -f manifests/traffic-generator/traffic-generator.yaml
+	kubectl patch cm traffic-generator-config -n $(NAMESPACE) -p '{"data":{"THINK_MIN":"0.5","THINK_MAX":"1"}}'
+	kubectl scale deployment/traffic-generator -n $(NAMESPACE) --replicas=2
+	kubectl rollout restart deployment/traffic-generator -n $(NAMESPACE)
 	kubectl rollout status deployment/traffic-generator -n $(NAMESPACE) --timeout=120s
 
 stop-traffic: ## Stop the traffic generator
-	kubectl delete -f manifests/traffic.yaml --ignore-not-found
+	kubectl delete -f manifests/traffic-generator/traffic-generator.yaml --ignore-not-found
 
 test: ## Run local tests (starts a disposable PostgreSQL container)
 	docker rm -f python-app-test-pg >/dev/null 2>&1 || true

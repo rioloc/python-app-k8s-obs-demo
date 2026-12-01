@@ -9,25 +9,11 @@ config:
     database: orders
     sslmode: disable
 
-  # Custom queries: actual server-side sessions (the only trustworthy view
-  # of connection utilization — the Python-side list length is NOT used).
-  queries:
-    pg_demo_sessions:
-      query: |
-        SELECT count(*)::float AS sessions,
-               count(*) FILTER (WHERE state = 'idle')::float AS idle_sessions,
-               count(*) FILTER (WHERE state = 'active')::float AS active_sessions
-        FROM pg_stat_activity
-      metrics:
-        - sessions:
-            usage: GAUGE
-            description: Total PostgreSQL sessions
-        - idle_sessions:
-            usage: GAUGE
-            description: Sessions in idle state
-        - active_sessions:
-            usage: GAUGE
-            description: Sessions in active state
+  # Sessions per state come from the exporter's built-in stat_activity
+  # collector (pg_stat_activity_count{state=...}) — the only trustworthy view
+  # of connection utilization; the Python-side list length is NOT used.
+  # Note: chart 8.3.0 has no config.queries key (custom queries would need
+  # config.postgresExporter + --extend.query-path).
 
 serviceMonitor:
   enabled: true
