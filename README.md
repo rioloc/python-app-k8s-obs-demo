@@ -107,7 +107,7 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 ## Architecture notes (PostgreSQL)
 
-- PostgreSQL runs in namespace `storage` (`manifests/postgres.yaml`), reached
+- PostgreSQL runs in namespace `storage` (`infra/postgres.yaml`), reached
   directly at `postgres.storage.svc.cluster.local:5432` with `max_connections=35`
   (32 usable after the superuser reserve; 4 replicas x 7 registry
   connections fit, the 5th does not). The app connects as

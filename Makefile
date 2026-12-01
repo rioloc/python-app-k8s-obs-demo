@@ -46,7 +46,7 @@ push: ## Push the current image to Docker Hub
 	docker push $(IMAGE):$(TAG)
 
 deploy: ## Apply storage (PostgreSQL, PgBouncer) and application manifests
-	kubectl apply -f manifests/postgres.yaml
+	kubectl apply -f infra/postgres.yaml
 	kubectl wait --for=condition=Available deployment/postgres -n storage --timeout=180s
 	kubectl apply -f manifests/namespace.yaml
 	# app-labeled manifests only (skips traffic.yaml; SM/PR exist from 02 on)

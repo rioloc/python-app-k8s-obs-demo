@@ -16,7 +16,7 @@ cat Dockerfile                      # walk through: slim image, non-root, 1 work
 docker build -t carmelor/python-ct-app:01-basic .   # explicit Docker command for the first build
 docker run --rm -p 8000:8000 carmelor/python-ct-app:01-basic &   # optional: run locally, curl /healthz
 kubectl apply -f manifests/namespace.yaml      # explicit kubectl commands first
-kubectl apply -f manifests/postgres.yaml       # PostgreSQL in namespace storage
+kubectl apply -f infra/postgres.yaml          # PostgreSQL in namespace storage
 kubectl rollout status deployment/postgres -n storage
 kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
 kubectl rollout status deployment/python-app -n demo
