@@ -57,13 +57,19 @@ healthy — it only bites when scaling up.
 
 ```bash
 # still on 02-observability, traffic generator running (3 replicas: stable)
+# Scale ONE replica at a time past 3: each Pod fills its registry (7
+# connections) with traffic, and ~29 slots are usable. 4 x 7 = 28 fits;
+# scaling several Pods at once would spread the remaining slots thin and
+# break ALL the new Pods instead of just the last one.
+kubectl scale deployment python-app --replicas=4 -n demo
+kubectl rollout status deployment/python-app -n demo && sleep 10   # 4th Pod fills its 7
 kubectl scale deployment python-app --replicas=5 -n demo
 kubectl rollout status deployment/python-app -n demo   # completes: readyz is minimal
 kubectl get pods -n demo                               # 5/5 Ready — but...
 kubectl run curl -n demo --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- \
-  sh -c 'for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w "%{http_code} " http://python-app.demo.svc.cluster.local:8000/orders; done; echo'
-# ~40% of requests return 500: they hit the new Pod, which cannot open
-# connections (4 x 7 = 28 of the 32 usable slots are taken by the old Pods)
+  sh -c 'for i in $(seq 1 10); do curl -s -o /dev/null -w "%{http_code} " http://python-app.demo.svc.cluster.local:8000/orders; done; echo'
+# ~20% of requests return 500: they hit the 5th Pod, which cannot open
+# connections (4 x 7 = 28 of the ~29 usable slots are taken by the old Pods)
 ```
 
 Confirm in PostgreSQL (the money shot):
