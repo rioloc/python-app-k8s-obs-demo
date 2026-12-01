@@ -1,0 +1,59 @@
+# In-cluster SLOW traffic generator: 5 parallel GETs every 15 seconds
+# (~0.33 req/s). Deliberately slower than PostgreSQL's idle_session_timeout
+# (10s): each leaked connection is reaped before the next burst arrives, so
+# only ~5-6 sessions are ever open and NO errors occur. Use this for a
+# stable "everything looks healthy" baseline, then apply traffic.yaml
+# (5 req/s, same Deployment name — it replaces this generator) to trigger
+# the connection-exhaustion sawtooth.
+# `kubectl apply -f manifests/slowtraffic.yaml` to start,
+# `kubectl delete -f manifests/slowtraffic.yaml` to stop.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: slow-traffic-generator
+  namespace: demo
+  labels:
+    app: traffic-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: traffic-generator
+  template:
+    metadata:
+      labels:
+        app: traffic-generator
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:8.11.1
+          env:
+            - name: RATE
+              value: "5" # requests per second
+          command:
+            - /bin/sh
+            - -c
+            - |
+              while true; do
+                i=0
+                while [ "$i" -lt "$RATE" ]; do
+                  curl -s -m 5 -o /dev/null \
+                    http://python-app.demo.svc.cluster.local:8000/orders &
+                  i=$((i + 1))
+                done
+                # one order every 5 seconds (POST path does not leak)
+                if [ $(( $(date +%s) % 5 )) -eq 0 ]; then
+                  curl -s -m 5 -X POST -H 'Content-Type: application/json' \
+                    -d '{"customer":"demo","item":"widget","quantity":1}' \
+                    http://python-app.demo.svc.cluster.local:8000/orders
+                  echo
+                fi
+                sleep 15
+              done
+          resources:
+            requests:
+              cpu: 100m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 64Mi
