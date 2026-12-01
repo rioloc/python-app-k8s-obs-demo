@@ -8,6 +8,7 @@ appuser account. The app connects as the database owner during migrations.
 import logging
 import os
 import socket
+import threading
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
@@ -26,16 +27,20 @@ app = FastAPI(title="Order Service", version=APP_VERSION)
 CONNECTION_REGISTRY: list[psycopg.Connection] = []
 REGISTRY_MAX = 7
 _registry_turn = 0
+# FastAPI serves sync endpoints from a threadpool: the check-and-append
+# below must be atomic or concurrent requests overfill the registry.
+_registry_lock = threading.Lock()
 
 
 def _registry_connection() -> psycopg.Connection:
     global _registry_turn
-    if len(CONNECTION_REGISTRY) < REGISTRY_MAX:
-        CONNECTION_REGISTRY.append(psycopg.connect())
-        return CONNECTION_REGISTRY[-1]
-    conn = CONNECTION_REGISTRY[_registry_turn % REGISTRY_MAX]
-    _registry_turn += 1
-    return conn
+    with _registry_lock:
+        if len(CONNECTION_REGISTRY) < REGISTRY_MAX:
+            CONNECTION_REGISTRY.append(psycopg.connect())
+            return CONNECTION_REGISTRY[-1]
+        conn = CONNECTION_REGISTRY[_registry_turn % REGISTRY_MAX]
+        _registry_turn += 1
+        return conn
 
 
 class OrderRequest(BaseModel):
