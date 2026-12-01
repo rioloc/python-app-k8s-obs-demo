@@ -5,7 +5,7 @@ Grafana datasource, imported dashboard, images preloaded). At demo start,
 namespace `demo` and the app must not exist:
 
 ```bash
-kubectl delete namespace demo --ignore-not-found   # before the talk, if rehearsing
+make clean-app    # deletes demo + storage, keeps monitoring (before the talk, if rehearsing)
 ```
 
 ## 1. Containerization & Kubernetes deployment (~14 min, branch 01-basic)
@@ -47,26 +47,37 @@ In Grafana (dashboard "Python Application Overview"): request rate, p95
 latency, requests per Pod. In Loki (`Explore`): `{namespace="demo"} | json`.
 
 Leave the traffic generator running: the *Open database connections* panel
-climbs steadily — one leaked connection per GET /orders.
+climbs to 7 per Pod, then plateaus — the registry reuses its connections.
 
 ## 3. Troubleshooting & recovery (~5 min, branch 02 → 03-fix)
 
-The bug has existed since branch 01: every GET /orders opens a database
-connection and retains it. It only bites under enough traffic.
+The bug has existed since branch 01: the connection registry holds up to 7
+connections per Pod and never releases them. At 3 replicas everything looks
+healthy — it only bites when scaling up.
 
 ```bash
-# still on 02-observability, traffic generator running
-kubectl exec -n storage deploy/postgres -- psql -U orders -d orders \
-  -c "SELECT count(*), state FROM pg_stat_activity WHERE datname='orders' GROUP BY state"
-# count climbs to ~30 (max_connections=30), mostly 'idle' — connections
-# nobody closes. Then requests start failing:
-kubectl logs -n demo deploy/traffic-generator --tail 5
+# still on 02-observability, traffic generator running (3 replicas: stable)
+kubectl scale deployment python-app --replicas=5 -n demo
+kubectl rollout status deployment/python-app -n demo   # completes: readyz is minimal
+kubectl get pods -n demo                               # 5/5 Ready — but...
+kubectl run curl -n demo --rm -i --restart=Never --image=curlimages/curl:8.11.1 -- \
+  sh -c 'for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w "%{http_code} " http://python-app.demo.svc.cluster.local:8000/orders; done; echo'
+# ~40% of requests return 500: they hit the new Pod, which cannot open
+# connections (4 x 7 = 28 of the 32 usable slots are taken by the old Pods)
 ```
 
-In Grafana: *Open database connections* plateaus at the limit, *Database
-connection errors* starts counting, and the HTTP 5xx error rate jumps to
-~60% — `PythonAppHighErrorRate` fires (rule every 5s + for: 30s + 1m rate
-window). Probes stay green: the failure only affects business requests.
+Confirm in PostgreSQL (the money shot):
+
+```bash
+kubectl exec -n storage deploy/postgres -- psql -U orders -d orders \
+  -c "SELECT count(*) AS total, max_connections FROM pg_stat_activity, LATERAL (SELECT setting::int AS max_connections FROM pg_settings WHERE name='max_connections') s GROUP BY max_connections"
+# ~32 connections, max 35 (32 usable after the superuser reserve)
+```
+
+In Grafana: *Open database connections* plateaus at 35, *Database connection
+errors* starts counting on the new Pod, and the HTTP 5xx error rate jumps —
+`PythonAppHighErrorRate` fires. Probes stay green: the failure only affects
+business requests on the new replica.
 
 Diagnose in Loki (`Explore`):
 
@@ -88,7 +99,7 @@ make deploy
 kubectl rollout status deployment/python-app -n demo
 ```
 
-After the rollout the leaked connections disappear with the old Pods:
+After the rollout the old Pods (and their registry connections) disappear:
 *Open database connections* stays near zero, the 5xx rate drops and the
 alert resolves once the 1m rate window drains (~60-90s) plus `for: 30s`.
 Note for the audience: the bug was invisible on branch 01 — without metrics
