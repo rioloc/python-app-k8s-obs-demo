@@ -31,12 +31,7 @@ logger = get_logger("app")
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
-# THE BUG (this branch): every GET /orders opens a new PostgreSQL connection
-# and keeps it in this unbounded global list, so it is never closed and never
-# garbage-collected. PostgreSQL must terminate the idle sessions itself via
-# idle_session_timeout (10s, set on the appuser role) — until the 32
-# non-superuser slots are exhausted and requests fail with HTTP 500.
-LEAKED_CONNECTIONS: list[psycopg.Connection] = []
+DB_CONNECTIONS: list[psycopg.Connection] = []
 
 
 def _row_to_order(row) -> dict:
@@ -93,13 +88,9 @@ def root():
 @app.get("/orders")
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     try:
-        # Leaks by design on this branch: a new connection per request, kept
-        # alive in LEAKED_CONNECTIONS and never closed. autocommit=True keeps
-        # the leaked sessions idle (not idle in transaction), so PostgreSQL's
-        # idle_session_timeout can reclaim their slots.
         conn = psycopg.connect()
         conn.autocommit = True
-        LEAKED_CONNECTIONS.append(conn)
+        DB_CONNECTIONS.append(conn)
         DB_CONNECTIONS_CREATED.inc()
         with conn.cursor() as cur:
             cur.execute(
