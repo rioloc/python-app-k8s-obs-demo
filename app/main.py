@@ -5,15 +5,18 @@ Service at postgres.storage.svc.cluster.local:5432 with the non-superuser
 appuser account. The app connects as the database owner during migrations.
 """
 
+import logging
 import os
 import socket
 
 import psycopg
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 APP_VERSION = os.getenv("APP_VERSION", "dev")
 HOSTNAME = socket.gethostname()
+
+logger = logging.getLogger("app")
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
@@ -47,14 +50,20 @@ def root():
 @app.get("/orders")
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
-    conn = psycopg.connect()
-    CONNECTION_REGISTRY.append(conn)  # keep a reference for diagnostics
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
-            (offset, limit),
-        )
-        rows = cur.fetchall()
+    try:
+        conn = psycopg.connect()
+        CONNECTION_REGISTRY.append(conn)  # keep a reference for diagnostics
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
+                (offset, limit),
+            )
+            rows = cur.fetchall()
+    except psycopg.OperationalError:
+        # Generic error only: no stack trace, no driver details in logs or
+        # responses (branch 02 adds the structured diagnostics).
+        logger.error("request failed")
+        raise HTTPException(status_code=500, detail="internal error")
     return [_row_to_order(r) for r in rows]
 
 
