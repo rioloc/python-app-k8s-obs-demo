@@ -16,7 +16,7 @@ FLUENT_BIT_VERSION := 0.58.4
 PG_EXPORTER_VERSION := 8.3.0
 
 .PHONY: help cluster monitoring build push deploy traffic stop-traffic test \
-        grafana prometheus alertmanager rollback verify-branch clean
+        grafana prometheus alertmanager dashboards rollback verify-branch clean
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -72,6 +72,14 @@ test: ## Run local tests (starts a disposable PostgreSQL container)
 
 grafana: ## Port-forward Grafana UI (admin password: see README)
 	kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3000:80
+
+dashboards: ## Upload dashboards to Grafana API (assumes 'make grafana' is running on :3000)
+	PASSWORD=$$(kubectl get secret -n monitoring kube-prometheus-stack-grafana -o jsonpath='{.data.admin-password}' | base64 -d); \
+	for f in infra/monitoring/grafana/dashboards/*.json; do \
+	  jq '{"dashboard": ., "overwrite": true}' "$$f" | \
+	  curl -sS -u admin:"$$PASSWORD" -H 'Content-Type: application/json' \
+	    -d @- http://localhost:3000/api/dashboards/db | jq -e '.id // .uid' && echo "uploaded: $$f"; \
+	 done
 
 prometheus: ## Port-forward Prometheus UI
 	kubectl port-forward -n monitoring svc/kube-prometheus-stack-prometheus 9090:9090
