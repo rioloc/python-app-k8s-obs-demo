@@ -17,7 +17,8 @@ FLUENT_BIT_VERSION := 0.58.4
 PG_EXPORTER_VERSION := 8.3.0
 
 .PHONY: help cluster monitoring build push deploy traffic slow-traffic stop-traffic stop-slow-traffic test \
-        grafana prometheus alertmanager dashboards rollback verify-branch clean
+        grafana prometheus alertmanager dashboards rollback verify-branch clean \
+        high-traffic
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -54,25 +55,29 @@ deploy: ## Apply storage (PostgreSQL) and application manifests
 	kubectl apply -f manifests/ -l app=python-app
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
-slow-traffic: ## Start the slow baseline traffic (2 users, think 10-15s, no failures)
+stop-traffic: ## Stop the traffic generator
+	kubectl delete -f manifests/traffic-generator/traffic-generator.yaml --ignore-not-found
+
+stop-slow-traffic: stop-traffic ## Alias of stop-traffic
+
+slow-traffic: stop-traffic ## Start the slow baseline traffic (2 users, think 10-15s, no failures)
 	kubectl apply -f manifests/traffic-generator/traffic-generator.yaml
 	kubectl patch cm traffic-generator-config -n $(NAMESPACE) -p '{"data":{"THINK_MIN":"10","THINK_MAX":"15"}}'
 	kubectl scale deployment/traffic-generator -n $(NAMESPACE) --replicas=2
-	kubectl rollout restart deployment/traffic-generator -n $(NAMESPACE)
 	kubectl rollout status deployment/traffic-generator -n $(NAMESPACE) --timeout=120s
 
-stop-slow-traffic: ## Stop the traffic generator
-	kubectl delete -f manifests/traffic-generator/traffic-generator.yaml --ignore-not-found
+traffic: stop-traffic ## Start the medium traffic (4 users, think 10-15s, no failures; 2x slow)
+	kubectl apply -f manifests/traffic-generator/traffic-generator.yaml
+	kubectl patch cm traffic-generator-config -n $(NAMESPACE) -p '{"data":{"THINK_MIN":"10","THINK_MAX":"15"}}'
+	kubectl scale deployment/traffic-generator -n $(NAMESPACE) --replicas=4
+	kubectl rollout status deployment/traffic-generator -n $(NAMESPACE) --timeout=120s
 
-traffic: ## Start the fast traffic (2 users, think 0.5-1s, moderate intermittent 500s)
+high-traffic: stop-traffic ## Start the fast traffic (2 users, think 0.5-1s, moderate intermittent 500s)
 	kubectl apply -f manifests/traffic-generator/traffic-generator.yaml
 	kubectl patch cm traffic-generator-config -n $(NAMESPACE) -p '{"data":{"THINK_MIN":"0.5","THINK_MAX":"1"}}'
 	kubectl scale deployment/traffic-generator -n $(NAMESPACE) --replicas=2
-	kubectl rollout restart deployment/traffic-generator -n $(NAMESPACE)
 	kubectl rollout status deployment/traffic-generator -n $(NAMESPACE) --timeout=120s
 
-stop-traffic: ## Stop the traffic generator
-	kubectl delete -f manifests/traffic-generator/traffic-generator.yaml --ignore-not-found
 
 test: ## Run local tests (starts a disposable PostgreSQL container)
 	docker rm -f python-app-test-pg >/dev/null 2>&1 || true

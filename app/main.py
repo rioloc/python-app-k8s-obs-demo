@@ -101,7 +101,7 @@ def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=10
     except psycopg.OperationalError as exc:
         DB_CONNECTION_ERRORS.inc()
         logger.error("database_connection_error", error=str(exc)[:200])
-        raise HTTPException(status_code=500, detail="database connection error")
+        raise HTTPException(status_code=500, detail="failed to retrieve the order")
     return [_row_to_order(r) for r in rows]
 
 
