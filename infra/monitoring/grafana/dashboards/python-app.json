@@ -313,7 +313,7 @@
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 34 },
       "panels": [
         {
-          "title": "PostgreSQL sessions: idle vs active",
+          "title": "PostgreSQL sessions by state",
           "type": "timeseries",
           "datasource": {
             "type": "prometheus",
