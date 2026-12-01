@@ -3,20 +3,50 @@
   "uid": "python-app-postgres",
   "schemaVersion": 39,
   "editable": true,
-  "time": { "from": "now-15m", "to": "now" },
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
   "refresh": "10s",
   "panels": [
     {
       "id": 1,
       "title": "PostgreSQL up",
       "type": "stat",
-      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "pg_up", "legendFormat": "pg_up" }
+        {
+          "expr": "pg_up",
+          "legendFormat": "pg_up"
+        }
       ],
       "fieldConfig": {
-        "defaults": { "mappings": [ { "type": "value", "options": { "1": { "text": "UP", "color": "green" }, "0": { "text": "DOWN", "color": "red" } } } ] },
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                },
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
         "overrides": []
       }
     },
@@ -24,60 +54,205 @@
       "id": 2,
       "title": "Database size (orders)",
       "type": "timeseries",
-      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "pg_database_size_bytes{datname=\"orders\"}", "legendFormat": "bytes" }
+        {
+          "expr": "pg_database_size_bytes{datname=\"orders\"}",
+          "legendFormat": "bytes"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
       "id": 3,
-      "title": "Active connections",
+      "title": "Sessions: total / idle / active",
       "type": "timeseries",
-      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 12,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "pg_stat_database_numbackends{datname=\"orders\"}", "legendFormat": "backends" }
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "pg_demo_sessions{instance=~\"postgres-exporter.*\"}",
+          "legendFormat": "total"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "pg_demo_idle_sessions{instance=~\"postgres-exporter.*\"}",
+          "legendFormat": "idle"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "pg_demo_active_sessions{instance=~\"postgres-exporter.*\"}",
+          "legendFormat": "active"
+        }
       ],
-      "fieldConfig": { "defaults": { "min": 0, "decimals": 0 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      }
     },
     {
       "id": 4,
       "title": "Max connections",
       "type": "stat",
-      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "pg_settings_max_connections", "legendFormat": "max" }
+        {
+          "expr": "pg_settings_max_connections",
+          "legendFormat": "max"
+        }
       ],
-      "fieldConfig": { "defaults": { "decimals": 0 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Connection utilization (%)",
+      "type": "stat",
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "100 * pg_demo_sessions{instance=~\"postgres-exporter.*\"} / clamp_min(pg_settings_max_connections{instance=~\"postgres-exporter.*\"}, 1)",
+          "legendFormat": "utilization %"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      }
     },
     {
       "id": 5,
       "title": "Transactions: commits vs rollbacks (per second)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "rate(pg_stat_database_xact_commit{datname=\"orders\"}[1m])", "legendFormat": "commits" },
-        { "expr": "rate(pg_stat_database_xact_rollback{datname=\"orders\"}[1m])", "legendFormat": "rollbacks" }
+        {
+          "expr": "rate(pg_stat_database_xact_commit{datname=\"orders\"}[1m])",
+          "legendFormat": "commits"
+        },
+        {
+          "expr": "rate(pg_stat_database_xact_rollback{datname=\"orders\"}[1m])",
+          "legendFormat": "rollbacks"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "ops", "min": 0 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      }
     },
     {
       "id": 6,
       "title": "Rows: inserted vs fetched (per second)",
       "type": "timeseries",
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
       "targets": [
-        { "expr": "rate(pg_stat_database_tup_inserted{datname=\"orders\"}[1m])", "legendFormat": "inserted" },
-        { "expr": "rate(pg_stat_database_tup_fetched{datname=\"orders\"}[1m])", "legendFormat": "fetched" }
+        {
+          "expr": "rate(pg_stat_database_tup_inserted{datname=\"orders\"}[1m])",
+          "legendFormat": "inserted"
+        },
+        {
+          "expr": "rate(pg_stat_database_tup_fetched{datname=\"orders\"}[1m])",
+          "legendFormat": "fetched"
+        }
       ],
-      "fieldConfig": { "defaults": { "unit": "ops", "min": 0 }, "overrides": [] }
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      }
     }
   ],
-  "annotations": { "list": [] },
-  "templating": { "list": [] }
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  }
 }

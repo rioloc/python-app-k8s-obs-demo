@@ -3,9 +3,10 @@ KIND_CLUSTER := python-demo
 KIND_NODE_IMAGE := kindest/node:v1.34.0
 K8S_VERSION := v1.34
 NAMESPACE := demo
-# Image: public Docker Hub repository, one tag per branch.
+# Image: public Docker Hub repository, one tag per branch (branch slashes
+# become dashes: fix/connection-leak -> fix-connection-leak).
 IMAGE := carmelor/python-ct-app
-TAG ?= $(shell git branch --show-current)
+TAG ?= $(subst /,-,$(shell git branch --show-current))
 # Prefer the local virtualenv when present, otherwise system python3.
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
@@ -45,11 +46,11 @@ build: ## Build the image for the current branch ($(IMAGE):$(TAG))
 push: ## Push the current image to Docker Hub
 	docker push $(IMAGE):$(TAG)
 
-deploy: ## Apply storage (PostgreSQL, PgBouncer) and application manifests
+deploy: ## Apply storage (PostgreSQL) and application manifests
 	kubectl apply -f infra/postgres.yaml
 	kubectl wait --for=condition=Available deployment/postgres -n storage --timeout=180s
 	kubectl apply -f manifests/namespace.yaml
-	# app-labeled manifests only (skips traffic.yaml; SM/PR exist from 02 on)
+	# app-labeled manifests only (skips traffic.yaml)
 	kubectl apply -f manifests/ -l app=python-app
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
@@ -91,9 +92,9 @@ rollback: ## Roll back the application Deployment to the previous revision
 	kubectl rollout undo deployment/python-app -n $(NAMESPACE)
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
-verify-branch: ## Verify current branch ancestry and infra identity vs 01-basic
-	git merge-base --is-ancestor 01-basic HEAD && echo "OK: 01-basic is an ancestor"
-	git diff --stat 01-basic HEAD -- infra/
+verify-branch: ## Verify the fix branch differs from main only by the leak fix
+	git diff --stat main HEAD
+	git diff main HEAD -- app/
 
 clean-app: ## Delete ONLY the demo and storage namespaces (app + DB; monitoring stays)
 	kubectl delete namespace demo storage --ignore-not-found --wait

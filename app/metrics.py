@@ -4,7 +4,7 @@ Only bounded labels (method, route template, status) — never order ids,
 request ids or raw URLs, to keep metric cardinality under control.
 """
 
-from prometheus_client import Counter, Gauge, Histogram
+from prometheus_client import Counter, Histogram
 
 REQUESTS = Counter(
     "http_requests_total",
@@ -24,41 +24,17 @@ ORDERS_CREATED = Counter(
     "Orders successfully created",
 )
 
-# Database health: open (leaked) connections and connection failures.
-DB_CONNECTIONS_OPEN = Gauge(
-    "db_connections_open",
-    "Database connections currently held open by this process",
+# Database health: connections opened by this process and connection failures.
+# Note: these are process-side counters; actual PostgreSQL sessions and
+# capacity are monitored via the postgres-exporter, never via these.
+DB_CONNECTIONS_CREATED = Counter(
+    "db_connections_created",
+    "Database connections opened by this process",
 )
 
 DB_CONNECTION_ERRORS = Counter(
     "db_connection_errors",
     "Database connection errors",
-)
-
-# Registry state: exclusive connections held by this process.
-DB_CONNECTIONS_IN_USE = Gauge(
-    "db_connections_in_use",
-    "Registry connections currently serving a request",
-)
-
-DB_CONNECTIONS_AVAILABLE = Gauge(
-    "db_connections_available",
-    "Registry connections idle and available for reuse",
-)
-
-DB_CONNECTION_WAITING = Gauge(
-    "db_connection_waiting_requests",
-    "Requests currently waiting for a registry connection",
-)
-
-DB_CONNECTION_ACQUIRE_DURATION = Histogram(
-    "db_connection_acquire_duration_seconds",
-    "Time spent acquiring a registry connection (including queueing)",
-)
-
-DB_CONNECTION_ACQUIRE_TIMEOUTS = Counter(
-    "db_connection_acquire_timeouts",
-    "Requests that gave up waiting for a registry connection",
 )
 
 # Paths excluded from business metrics (they are infrastructure noise).

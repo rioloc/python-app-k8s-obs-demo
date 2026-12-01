@@ -25,12 +25,13 @@ spec:
       containers:
         - name: postgres
           image: postgres:17.5-alpine
-          # Demo-tuned: 4 replicas x 7 registry connections fit (32 usable
-          # slots after the superuser reserve); the 5th replica cannot open
-          # its connections and fails. Makes the branch-01/02 bug appear
-          # exactly when scaling beyond 4 replicas.
+          # Demo-tuned for the connection leak: 35 total minus 3
+          # superuser-reserved = 32 usable slots for the app. idle sessions
+          # are reaped by idle_session_timeout (10s, set per-role on appuser
+          # in migrations/001_init.sql) so the exhaustion cycles instead of
+          # wedging permanently.
           # args (not command!) so the image entrypoint still drops privileges.
-          args: ["postgres", "-c", "max_connections=35"]
+          args: ["postgres", "-c", "max_connections=35", "-c", "superuser_reserved_connections=3"]
           ports:
             - name: pg
               containerPort: 5432

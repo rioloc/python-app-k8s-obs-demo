@@ -26,8 +26,8 @@ spec:
             summary: "python-app HTTP 5xx rate above 2%"
             description: >
               More than 2% of business requests are failing with HTTP 5xx over
-              the last minute. On branches 01/02 this is connection
-              exhaustion: requests queue on the affected Pod and time out
-              with 503. Check the Database connections / Requests waiting
-              panels and {namespace="demo", app="python-app"} | json |
-              level = "error" or level = "warning"
+              the last minute. On branch main this is PostgreSQL connection
+              exhaustion from the connection leak: requests fail to open a
+              connection once the 32 usable slots are taken. Check the
+              Database connection utilization panel and
+              {namespace="demo", app="python-app"} | json | level = "error"

@@ -1,4 +1,4 @@
-"""Tests for branch 02: structured log format and Prometheus exposition.
+"""Tests: structured log format, Prometheus exposition and the leak behavior.
 
 Requires PostgreSQL (make test starts a disposable container).
 """
@@ -62,3 +62,15 @@ def test_health_excluded_from_business_metrics():
     body = client.get("/metrics").text
     assert 'route="/healthz"' not in body
     assert 'route="/readyz"' not in body
+
+
+def test_get_orders_leaks_a_connection():
+    # The intentional bug on branch main: every GET /orders leaves a new
+    # connection open in the unbounded global list (never closed).
+    from app.main import LEAKED_CONNECTIONS
+
+    before = len(LEAKED_CONNECTIONS)
+    r = client.get("/orders")
+    assert r.status_code == 200
+    assert len(LEAKED_CONNECTIONS) == before + 1
+    assert not LEAKED_CONNECTIONS[-1].closed

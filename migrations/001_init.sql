@@ -37,3 +37,8 @@ GRANT CONNECT ON DATABASE orders TO appuser;
 GRANT USAGE ON SCHEMA public TO appuser;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO appuser;
+
+-- Server-side safety valve for the demo leak: PostgreSQL terminates
+-- appuser sessions idle for more than 10 seconds, releasing their slots.
+-- Scoped to the application role only (the server-wide default stays 0).
+ALTER ROLE appuser SET idle_session_timeout = '10s';
