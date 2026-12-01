@@ -24,7 +24,19 @@ alertmanager:
         memory: 128Mi
 
 grafana:
-  # No dashboard sidecar: the demo dashboard is imported manually in the UI.
+  # No dashboard sidecar: the demo dashboard is imported manually in the UI
+  # (or `make dashboards`). Loki lives here instead of the loki chart because
+  # this chart's grafana provisions additionalDataSources for us.
+  additionalDataSources:
+    - name: Loki
+      type: loki
+      uid: loki
+      access: proxy
+      url: http://loki-gateway.monitoring.svc:80
+      jsonData:
+        httpHeaderName1: X-Scope-OrgId
+      secureJsonData:
+        httpHeaderValue1: demo
   sidecar:
     dashboards:
       enabled: false
