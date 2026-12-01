@@ -25,7 +25,7 @@ spec:
       # (migrations/ directory, idempotent) BEFORE the app container starts.
       initContainers:
         - name: migrations
-          image: carmelor/python-ct-app:03-fix
+          image: carmelor/python-ct-app:02-observability
           imagePullPolicy: Always
           command: ["python", "-m", "app.migrate"]
           env:
@@ -50,7 +50,7 @@ spec:
               memory: 64Mi
       containers:
         - name: python-app
-          image: carmelor/python-ct-app:03-fix
+          image: carmelor/python-ct-app:02-observability
           imagePullPolicy: Always
           env:
             # The app connects directly to PostgreSQL as the non-superuser
@@ -65,6 +65,13 @@ spec:
               value: appuser
             - name: PGPASSWORD
               value: apppass
+            # Connection registry tuning (defaults shown; see app/registry.py)
+            - name: DB_REGISTRY_MAX
+              value: "7"          # 7 per Pod; PostgreSQL allows 32 usable
+            - name: DB_ACQUIRE_TIMEOUT
+              value: "1"          # seconds queued for a connection before 503
+            - name: DB_QUERY_DELAY
+              value: "0.5"        # simulated query workload (seconds)
           ports:
             - name: http
               containerPort: 8000

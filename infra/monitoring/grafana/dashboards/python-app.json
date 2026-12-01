@@ -232,7 +232,7 @@
     },
     {
       "id": 9,
-      "title": "Open database connections (leaked, per Pod and sum)",
+      "title": "Database connections: open / in use / available (sum)",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
@@ -246,25 +246,28 @@
       },
       "targets": [
         {
-          "expr": "sum by (pod) (db_connections_open{namespace=\"demo\"})",
-          "legendFormat": "{{pod}}"
+          "expr": "sum(db_connections_open{namespace=\"demo\"})",
+          "legendFormat": "open"
         },
         {
-          "expr": "sum(db_connections_open{namespace=\"demo\"})",
-          "legendFormat": "total"
+          "expr": "sum(db_connections_in_use{namespace=\"demo\"})",
+          "legendFormat": "in use"
+        },
+        {
+          "expr": "sum(db_connections_available{namespace=\"demo\"})",
+          "legendFormat": "available"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "min": 0,
-          "decimals": 0
+          "min": 0
         },
         "overrides": []
       }
     },
     {
       "id": 10,
-      "title": "Database connection errors (per second)",
+      "title": "Database connections per Pod (open)",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
@@ -278,14 +281,132 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(db_connection_errors_total{namespace=\"demo\"}[1m]))",
-          "legendFormat": "errors/s"
+          "expr": "sum by (pod) (db_connections_open{namespace=\"demo\"})",
+          "legendFormat": "{{pod}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ops",
           "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 11,
+      "title": "Requests waiting for a connection (per Pod)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (db_connection_waiting_requests{namespace=\"demo\"})",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Connection acquire latency p95 (seconds)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 40
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, pod) (rate(db_connection_acquire_duration_seconds_bucket{namespace=\"demo\"}[1m])))",
+          "legendFormat": "{{pod}}"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(db_connection_acquire_duration_seconds_bucket{namespace=\"demo\"}[1m])))",
+          "legendFormat": "all"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 13,
+      "title": "Connection errors and acquire timeouts (per second)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 48
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (rate(db_connection_errors_total{namespace=\"demo\"}[1m]))",
+          "legendFormat": "errors {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (rate(db_connection_acquire_timeouts_total{namespace=\"demo\"}[1m]))",
+          "legendFormat": "timeouts {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "ops"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "title": "HTTP 5xx rate per Pod (%)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 48
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "100 * sum by (pod) (rate(http_requests_total{namespace=\"demo\", status=~\"5..\"}[1m])) / clamp_min(sum by (pod) (rate(http_requests_total{namespace=\"demo\", route!~\"/healthz|/readyz|/metrics\"}[1m])), 1e-9)",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "percent"
         },
         "overrides": []
       }

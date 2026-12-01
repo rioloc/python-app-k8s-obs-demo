@@ -1,7 +1,15 @@
 # In-cluster traffic generator: calls the Service DNS name so requests
 # actually traverse the Service and spread across all Pods.
 # `make traffic` / `make stop-traffic` apply/delete this manifest.
-# Reads (GET /orders) every 3s; one new order (POST /orders) every 5s.
+#
+# Calibration: WORKERS concurrent GET loops, no think time. With the 500 ms
+# simulated query delay each worker sustains ~1.6 req/s, so the default 28
+# workers put the service at ~45 req/s:
+#   - 4 replicas: 4 x 7 = 28 connections = 56 req/s capacity -> healthy
+#   - 5 replicas: the 5th Pod only gets ~4 of the 32 usable connections
+#     (4 x 7 = 28 are held by the old Pods) -> its requests queue and a
+#     fraction time out with 503 (partial degradation), while the old Pods
+#     keep serving. Tune live: kubectl set env -n demo deploy/traffic-generator WORKERS=40
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,15 +31,21 @@ spec:
       containers:
         - name: curl
           image: curlimages/curl:8.11.1
+          env:
+            - name: WORKERS
+              value: "28"
           command:
             - /bin/sh
             - -c
             - |
-              # reads every 3 seconds (quiet: only the POSTs are logged)
-              ( while true; do
-                  curl -s -m 5 http://python-app.demo.svc.cluster.local:8000/orders > /dev/null
-                  sleep 3
-                done ) &
+              # concurrent reads: the simulated workload keeps connections busy
+              i=0
+              while [ "$i" -lt "$WORKERS" ]; do
+                ( while true; do
+                    curl -s -m 5 http://python-app.demo.svc.cluster.local:8000/orders > /dev/null
+                  done ) &
+                i=$((i + 1))
+              done
               # one order every 5 seconds
               while true; do
                 curl -s -m 5 -X POST -H 'Content-Type: application/json' \
@@ -42,8 +56,8 @@ spec:
               done
           resources:
             requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
               cpu: 100m
               memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 64Mi

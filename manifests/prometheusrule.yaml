@@ -18,14 +18,16 @@ spec:
               sum(rate(http_requests_total{namespace="demo", status=~"5.."}[1m]))
               /
               clamp_min(sum(rate(http_requests_total{namespace="demo", route!~"/healthz|/readyz|/metrics"}[1m])), 1e-9)
-            ) > 0.10
+            ) > 0.02
           for: 30s
           labels:
             severity: warning
           annotations:
-            summary: "python-app HTTP 5xx rate above 10%"
+            summary: "python-app HTTP 5xx rate above 2%"
             description: >
-              More than 10% of business requests are failing with HTTP 5xx over
-              the last minute. On branches 01/02 this is the connection leak:
-              check the Open database connections panel and
-              {namespace="demo", app="python-app"} | json | level = "error"
+              More than 2% of business requests are failing with HTTP 5xx over
+              the last minute. On branches 01/02 this is connection
+              exhaustion: requests queue on the affected Pod and time out
+              with 503. Check the Database connections / Requests waiting
+              panels and {namespace="demo", app="python-app"} | json |
+              level = "error" or level = "warning"

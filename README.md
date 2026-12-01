@@ -11,8 +11,8 @@ purpose to demonstrate alerting, diagnosis and rollback.
 | Branch | Content | Image tag |
 |---|---|---|
 | `01-basic` | Containerization, Kubernetes Deployment/Service, kind, full monitoring stack (no app instrumentation yet). Latent bug: the connection registry holds up to 7 connections per Pod | `carmelor/python-ct-app:01-basic` |
-| `02-observability` | structlog JSON logs, Prometheus metrics (including open DB connections and DB errors), ServiceMonitor, PrometheusRule. Scaling to 5 replicas exhausts the 32 usable connections: 5xx spike, `PythonAppHighErrorRate` fires | `carmelor/python-ct-app:02-observability` |
-| `03-fix` | Fix the connection leak with psycopg context managers (connections always closed) | `carmelor/python-ct-app:03-fix` |
+| `02-observability` | structlog JSON logs, Prometheus metrics (registry state, acquire latency/timeouts, DB errors), ServiceMonitor, PrometheusRule. Scaling to 5 replicas exhausts the 32 usable connections: the 5th Pod degrades — requests queue and time out with 503 while the other Pods keep serving | `carmelor/python-ct-app:02-observability` |
+| `03-fix` | Fix: reuse idle connections before creating new ones, and cap the registry at 6 connections per Pod (5 x 6 = 30 fits the 32 usable slots) | `carmelor/python-ct-app:03-fix` |
 
 Branches are cumulative: `01-basic` → `02-observability` → `03-fix`.
 Verify with:
@@ -21,8 +21,8 @@ Verify with:
 git merge-base --is-ancestor 01-basic 02-observability && echo ok
 git merge-base --is-ancestor 02-observability 03-fix && echo ok
 git diff 01-basic 02-observability -- app/ manifests/   # the observability diff
-git diff 02-observability 03-fix -- manifests/         # the fix diff
-git diff 01-basic 03-fix -- infra/                      # must be empty: infra is identical
+git diff 02-observability 03-fix -- app/ manifests/   # the fix diff (registry + Deployment)
+git diff 01-basic 02-observability -- infra/monitoring/grafana/dashboards/python-app.json  # dashboard panels added on 02
 ```
 
 Note: the Grafana dashboard JSON (`infra/monitoring/grafana/dashboards/python-app.json`)
@@ -113,6 +113,18 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
   connections fit, the 5th does not). The app connects as
   the non-superuser `appuser` account; migrations run as the database owner
   and create `appuser` with the minimum required privileges.
+- All database access goes through a bounded, thread-safe connection
+  registry (`app/registry.py`): 7 connections per Pod, created lazily and
+  never closed. A request acquires one connection exclusively; if creation
+  is rejected by PostgreSQL it falls back to existing connections, and if
+  all are busy it queues. Requests queued longer than `DB_ACQUIRE_TIMEOUT`
+  (default 1 s) return HTTP 503; a rejected creation also starts a 10 s
+  cooldown so a saturated PostgreSQL is not hammered with retries. Each
+  request holds its connection for `DB_QUERY_DELAY` (default 500 ms) to
+  simulate a realistic workload. Probes stay minimal so Pods remain Ready
+  during exhaustion — the failure surfaces as 503 on business requests.
+  Fixed on `03-fix`: idle connections are reused before creating new ones
+  and the per-Pod budget is 6 (5 x 6 = 30 fits the 32 usable slots).
 - SQL migrations live in `migrations/` and are **baked into the app image**.
 - An init container runs `python -m app.migrate` (same image as the app)
   **before** the app container starts; the SQL is idempotent, so it is safe
@@ -128,13 +140,15 @@ scaling is never reset by `kubectl apply` of a newer branch's manifest.
 
 - **Pod `ImagePullBackOff`**: check Docker Hub reachability; images are pulled
   from `carmelor/python-ct-app` (public, no pull secret needed).
-- **5xx spike after scaling to 5 replicas (branches 01/02)**: the
-  connection registry holds 7 connections per Pod (4 x 7 = 28 of the 32
-  usable slots); the 5th Pod cannot open connections and its requests
-  return 500. Confirm in
-  PostgreSQL: `kubectl exec -n storage deploy/postgres -- psql -U orders -d
-  orders -c "SELECT count(*) FROM pg_stat_activity"` climbing to 30, then
-  `FATAL: sorry, too many clients already` in the app logs. Fixed on `03-fix`.
+- **503s on part of the traffic after scaling to 5 replicas (branches 01/02)**:
+  the connection registry holds 7 connections per Pod (4 x 7 = 28 of the 32
+  usable slots); the 5th Pod only gets ~4 connections, so its requests
+  queue and some time out with 503 (partial degradation — the other Pods
+  keep serving). Confirm in PostgreSQL: `kubectl exec -n storage deploy/postgres -- psql -U orders -d
+  orders -c "SELECT count(*) FROM pg_stat_activity"` at ~32, then
+  `FATAL: sorry, too many clients already`, `connection_fallback` and
+  `connection_acquire_timeout` events in the app logs (Loki). Fixed on
+  `03-fix` (reuse-first + per-Pod budget of 6).
 - **Dashboard metrics empty**: check branch is `02-observability`/`03-fix`,
   and Prometheus → Status → Targets shows `demo/python-app/...` targets for all
   replicas.

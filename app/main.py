@@ -2,9 +2,11 @@
 
 Orders live in PostgreSQL (namespace storage), reached directly through its
 Service at postgres.storage.svc.cluster.local:5432 with the non-superuser
-appuser account (see the Deployment manifest).
+appuser account (see the Deployment manifest). Database access goes through
+a bounded, thread-safe connection registry (app/registry.py).
 """
 
+import contextlib
 import os
 import socket
 import time
@@ -18,22 +20,31 @@ from pydantic import BaseModel, Field
 from app.logging_config import configure_logging, get_logger
 from app.metrics import (
     DB_CONNECTION_ERRORS,
-    DB_CONNECTIONS_OPEN,
     ORDERS_CREATED,
     instrument_request,
 )
-
-# With context managers no connection outlives a request: this stays at 0.
-DB_CONNECTIONS_OPEN.set(0)
+from app.registry import ConnectionAcquireTimeout, registry
 
 APP_VERSION = os.getenv("APP_VERSION", "dev")
 HOSTNAME = socket.gethostname()
+
+# Simulated query workload: each request holds its connection this long.
+QUERY_DELAY = float(os.getenv("DB_QUERY_DELAY", "0.5"))
 
 configure_logging()
 logger = get_logger("app")
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
+
+@contextlib.contextmanager
+def _connection():
+    # Acquired connections are ALWAYS released, including on exceptions.
+    conn = registry.acquire()
+    try:
+        yield conn
+    finally:
+        registry.release(conn)
 
 
 def _row_to_order(row) -> dict:
@@ -89,17 +100,18 @@ def root():
 
 @app.get("/orders")
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
-    # FIX (03-fix): a context manager now closes the connection on every
-    # exit path, so GET /orders no longer leaks (the db_connections_open
-    # gauge stays at zero and connection errors disappear).
     try:
-        with psycopg.connect(connect_timeout=2) as conn, conn.cursor() as cur:
-            # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
-            cur.execute(
-                "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
-                (offset, limit),
-            )
-            rows = cur.fetchall()
+        with _connection() as conn:
+            time.sleep(QUERY_DELAY)  # simulated workload: keeps the connection busy
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
+                    (offset, limit),
+                )
+                rows = cur.fetchall()
+    except ConnectionAcquireTimeout:
+        # Saturated registry: the request queued but no connection freed up.
+        raise HTTPException(status_code=503, detail="database connection acquisition timed out")
     except psycopg.OperationalError as exc:
         # Transient database errors are still logged and counted.
         DB_CONNECTION_ERRORS.inc()
@@ -110,22 +122,31 @@ def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=10
 
 @app.post("/orders", status_code=201)
 def create_order(order: OrderRequest):
-    # Correct usage for contrast: a context manager closes the connection.
-    with psycopg.connect(connect_timeout=2) as conn, conn.cursor() as cur:
-        with conn.transaction():
-            cur.execute(
-                "INSERT INTO orders (customer, item, quantity) VALUES (%s, %s, %s) RETURNING id",
-                (order.customer, order.item, order.quantity),
-            )
-            (oid,) = cur.fetchone()
+    try:
+        with _connection() as conn:
+            time.sleep(QUERY_DELAY)  # simulated workload: keeps the connection busy
+            with conn.cursor() as cur:
+                # autocommit: the single INSERT is atomic on its own
+                cur.execute(
+                    "INSERT INTO orders (customer, item, quantity) VALUES (%s, %s, %s) RETURNING id",
+                    (order.customer, order.item, order.quantity),
+                )
+                (oid,) = cur.fetchone()
+    except ConnectionAcquireTimeout:
+        raise HTTPException(status_code=503, detail="database connection acquisition timed out")
+    except psycopg.OperationalError as exc:
+        DB_CONNECTION_ERRORS.inc()
+        logger.error("database_connection_error", error=str(exc)[:200])
+        raise HTTPException(status_code=500, detail="database connection error")
     logger.info("order_created", order_id=f"ord-{oid:06d}", customer=order.customer, item=order.item)
     ORDERS_CREATED.inc()
     return _row_to_order((oid, order.customer, order.item, order.quantity))
 
 
-# Health checks are minimal on purpose: a saturated PgBouncer pool must NOT
-# turn Pods NotReady — the failure has to surface as 5xx on business requests,
-# where the instrumentation and the PythonAppHighErrorRate alert can see it.
+# Health checks are minimal on purpose: a saturated registry or a saturated
+# PostgreSQL must NOT turn Pods NotReady — the failure has to surface as
+# 503 on business requests, where the instrumentation and the
+# PythonAppHighErrorRate alert can see it.
 @app.get("/healthz")
 def healthz():
     return {"status": "ok"}
