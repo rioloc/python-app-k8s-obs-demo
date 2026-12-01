@@ -1,3 +1,5 @@
 fastapi==0.115.14
+prometheus-client==0.22.1
 psycopg[binary]==3.3.9
+structlog==24.4.0
 uvicorn==0.35.0

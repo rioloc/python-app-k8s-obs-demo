@@ -1,0 +1,31 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: python-app
+  namespace: demo
+  labels:
+    app: python-app
+    app.kubernetes.io/part-of: python-app-demo
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: python-app
+      interval: 5s
+      rules:
+        - alert: PythonAppHighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{namespace="demo", status=~"5.."}[1m]))
+              /
+              clamp_min(sum(rate(http_requests_total{namespace="demo", route!~"/healthz|/readyz|/metrics"}[1m])), 1e-9)
+            ) > 0.10
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "python-app HTTP 5xx rate above 10%"
+            description: >
+              More than 10% of business requests are failing with HTTP 5xx over
+              the last minute. On branches 01/02 this is the connection leak:
+              check the Open database connections panel and
+              {namespace="demo", app="python-app"} | json | level = "error"

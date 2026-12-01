@@ -1,0 +1,23 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: python-app
+  namespace: demo
+  labels:
+    app: python-app
+    app.kubernetes.io/part-of: python-app-demo
+    # Matched by the chart-default Prometheus selector (release label).
+    release: kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: python-app
+  namespaceSelector:
+    matchNames:
+      - demo
+  endpoints:
+    # Must match the named port on the Service; individual Pod endpoints are
+    # scraped (Prometheus Operator semantics), covering all replicas.
+    - port: http
+      path: /metrics
+      interval: 5s
