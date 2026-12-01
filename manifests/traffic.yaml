@@ -30,7 +30,7 @@ spec:
               # reads every 3 seconds (quiet: only the POSTs are logged)
               ( while true; do
                   curl -s -m 5 http://python-app.demo.svc.cluster.local:8000/orders > /dev/null
-                  sleep 1
+                  sleep 3
                 done ) &
               # one order every 5 seconds
               while true; do
@@ -38,7 +38,7 @@ spec:
                   -d '{"customer":"demo","item":"widget","quantity":1}' \
                   http://python-app.demo.svc.cluster.local:8000/orders
                 echo
-                sleep 1
+                sleep 5
               done
           resources:
             requests:

@@ -25,7 +25,7 @@ spec:
       # (migrations/ directory, idempotent) BEFORE the app container starts.
       initContainers:
         - name: migrations
-          image: carmelor/python-ct-app:02-observability
+          image: carmelor/python-ct-app:03-fix
           imagePullPolicy: Always
           command: ["python", "-m", "app.migrate"]
           env:
@@ -50,7 +50,7 @@ spec:
               memory: 64Mi
       containers:
         - name: python-app
-          image: carmelor/python-ct-app:02-observability
+          image: carmelor/python-ct-app:03-fix
           imagePullPolicy: Always
           env:
             # The app connects directly to PostgreSQL as the non-superuser

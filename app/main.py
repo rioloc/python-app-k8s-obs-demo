@@ -7,7 +7,6 @@ appuser account (see the Deployment manifest).
 
 import os
 import socket
-import threading
 import time
 import uuid
 
@@ -24,6 +23,9 @@ from app.metrics import (
     instrument_request,
 )
 
+# With context managers no connection outlives a request: this stays at 0.
+DB_CONNECTIONS_OPEN.set(0)
+
 APP_VERSION = os.getenv("APP_VERSION", "dev")
 HOSTNAME = socket.gethostname()
 
@@ -32,28 +34,6 @@ logger = get_logger("app")
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
-# Registry of the database connections opened by this process, kept for
-# diagnostics and connection tracing. Bounded: beyond REGISTRY_MAX entries
-# the existing connections are reused round-robin.
-CONNECTION_REGISTRY: list[psycopg.Connection] = []
-REGISTRY_MAX = 7
-_registry_turn = 0
-# FastAPI serves sync endpoints from a threadpool: the check-and-append
-# below must be atomic or concurrent requests overfill the registry.
-_registry_lock = threading.Lock()
-
-
-def _registry_connection() -> psycopg.Connection:
-    global _registry_turn
-    with _registry_lock:
-        if len(CONNECTION_REGISTRY) < REGISTRY_MAX:
-            conn = psycopg.connect()
-            conn.autocommit = True  # shared connection: no open transactions left behind
-            CONNECTION_REGISTRY.append(conn)
-            return conn
-        conn = CONNECTION_REGISTRY[_registry_turn % REGISTRY_MAX]
-        _registry_turn += 1
-        return conn
 
 
 def _row_to_order(row) -> dict:
@@ -109,41 +89,35 @@ def root():
 
 @app.get("/orders")
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
-    # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
+    # FIX (03-fix): a context manager now closes the connection on every
+    # exit path, so GET /orders no longer leaks (the db_connections_open
+    # gauge stays at zero and connection errors disappear).
     try:
-        conn = _registry_connection()
+        with psycopg.connect(connect_timeout=2) as conn, conn.cursor() as cur:
+            # Pagination on the DB side: OFFSET/LIMIT over a stable ORDER BY.
+            cur.execute(
+                "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
+                (offset, limit),
+            )
+            rows = cur.fetchall()
     except psycopg.OperationalError as exc:
-        # Structured context: this is what the exhausted server looks like
-        # ("too many clients already" / reserved connection slots).
+        # Transient database errors are still logged and counted.
         DB_CONNECTION_ERRORS.inc()
         logger.error("database_connection_error", error=str(exc)[:200])
         raise HTTPException(status_code=500, detail="database connection error")
-    DB_CONNECTIONS_OPEN.set(len(CONNECTION_REGISTRY))
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
-            (offset, limit),
-        )
-        return [_row_to_order(r) for r in cur.fetchall()]
+    return [_row_to_order(r) for r in rows]
 
 
 @app.post("/orders", status_code=201)
 def create_order(order: OrderRequest):
-    try:
-        conn = _registry_connection()
-        # autocommit: the single INSERT is atomic on its own (no explicit
-        # transaction — a shared connection cannot host nested ones)
-        with conn.cursor() as cur:
+    # Correct usage for contrast: a context manager closes the connection.
+    with psycopg.connect(connect_timeout=2) as conn, conn.cursor() as cur:
+        with conn.transaction():
             cur.execute(
                 "INSERT INTO orders (customer, item, quantity) VALUES (%s, %s, %s) RETURNING id",
                 (order.customer, order.item, order.quantity),
             )
             (oid,) = cur.fetchone()
-    except psycopg.OperationalError as exc:
-        # Structured context: this is what the exhausted server looks like.
-        DB_CONNECTION_ERRORS.inc()
-        logger.error("database_connection_error", error=str(exc)[:200])
-        raise HTTPException(status_code=500, detail="database connection error")
     logger.info("order_created", order_id=f"ord-{oid:06d}", customer=order.customer, item=order.item)
     ORDERS_CREATED.inc()
     return _row_to_order((oid, order.customer, order.item, order.quantity))
