@@ -23,8 +23,8 @@ kubectl apply -f manifests/namespace.yaml
 kubectl apply -f manifests/service.yaml -f manifests/deployment.yaml
 kubectl rollout status deployment/python-app -n demo    # 3 replicas
 kubectl get pods -n demo -o wide
-kubectl apply -f manifests/traffic.yaml                 # ~5 req/s
-kubectl rollout status deployment/traffic-generator -n demo
+kubectl apply -f manifests/slowtraffic.yaml             # calm baseline: ~0.33 req/s
+kubectl rollout status deployment/slow-traffic-generator -n demo
 kubectl port-forward -n demo svc/python-app 8000:8000 &
 curl localhost:8000/metrics                            # raw Prometheus exposition
 ```
@@ -41,8 +41,19 @@ kubectl exec -n storage deploy/postgres -- psql -U orders -d orders \
 
 ## 2. Watch the failure (~7 min)
 
-The traffic generator opens ~5 new PostgreSQL connections per second
-(one per request). 32 usable slots fill in ~7 s. Then PostgreSQL starts
+Start from the calm baseline: the slow generator opens 5 new connections
+every 15 s — slower than the 10 s idle timeout, so sessions are reaped
+before the next burst. Everything looks healthy (a few sessions, no errors).
+
+Kick off the failure by deploying the fast generator (~5 req/s, one new
+PostgreSQL connection per request; it runs alongside the slow one):
+
+```bash
+kubectl apply -f manifests/traffic.yaml
+kubectl rollout status deployment/traffic-generator -n demo
+```
+
+The 32 usable slots fill in ~7 s. Then PostgreSQL starts
 rejecting connections; 10 s later `idle_session_timeout` reclaims the first
 leaked sessions and requests succeed again — a sustained sawtooth.
 

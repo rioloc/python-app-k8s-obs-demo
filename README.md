@@ -39,6 +39,11 @@ git diff main fix/connection-leak --stat   # only app/main.py + tests
   (`FATAL: sorry, too many clients already`), until the first leaked sessions
   hit the 10 s idle timeout and free their slots — a sustained **sawtooth of
   intermittent 5xx** with no Pod restarts.
+- `manifests/slowtraffic.yaml` is the calm baseline: the same generator at
+  5 requests every 15 s (~0.33 req/s) — slower than the 10 s idle timeout, so
+  leaked sessions are reaped before the next burst and **no errors occur**.
+  It runs as its own Deployment (`slow-traffic-generator`), so it can coexist
+  with (or precede) the fast one.
 - Health probes (`/healthz`, `/readyz`) stay minimal on purpose: all Pods
   remain Running and Ready; the failure surfaces only on business requests,
   where metrics and alerts can see it. `db_connection_errors_total`,
@@ -74,7 +79,8 @@ make monitoring   # kube-prometheus-stack + Loki + Fluent Bit + postgres-exporte
 make build        # carmelor/python-ct-app:main (local build)
 make push         # push to Docker Hub (optional: images are already public)
 make deploy       # namespace + Service + Deployment (3 replicas), waits for readiness
-make traffic      # in-cluster traffic generator, ~5 req/s
+make slow-traffic # in-cluster baseline generator, ~0.33 req/s (no failures)
+make traffic      # in-cluster traffic generator, ~5 req/s (triggers the failure)
 ```
 
 The images are published on Docker Hub (`carmelor/python-ct-app`, one tag per
@@ -110,6 +116,7 @@ kubectl rollout status deployment/python-app -n demo
 kubectl logs -n demo deploy/traffic-generator --tail 20
 kubectl logs -n demo deploy/python-app --tail 50 | grep database_connection_error
 make stop-traffic
+make stop-slow-traffic
 make grafana / make prometheus / make alertmanager        # UI port-forwards
 make test                                                 # local pytest
 make clean                                                # delete ONLY the python-demo kind cluster

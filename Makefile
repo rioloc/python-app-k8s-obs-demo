@@ -16,7 +16,7 @@ LOKI_VERSION := 7.7.0
 FLUENT_BIT_VERSION := 0.58.4
 PG_EXPORTER_VERSION := 8.3.0
 
-.PHONY: help cluster monitoring build push deploy traffic stop-traffic test \
+.PHONY: help cluster monitoring build push deploy traffic slow-traffic stop-traffic stop-slow-traffic test \
         grafana prometheus alertmanager dashboards rollback verify-branch clean
 
 help: ## Show this help
@@ -54,7 +54,14 @@ deploy: ## Apply storage (PostgreSQL) and application manifests
 	kubectl apply -f manifests/ -l app=python-app
 	kubectl rollout status deployment/python-app -n $(NAMESPACE) --timeout=180s
 
-traffic: ## Start the in-cluster traffic generator
+slow-traffic: ## Start the slow baseline traffic generator (~0.33 req/s, no failures)
+	kubectl apply -f manifests/slowtraffic.yaml
+	kubectl rollout status deployment/slow-traffic-generator -n $(NAMESPACE) --timeout=120s
+
+stop-slow-traffic: ## Stop the slow baseline traffic generator
+	kubectl delete -f manifests/slowtraffic.yaml --ignore-not-found
+
+traffic: ## Start the in-cluster traffic generator (~5 req/s, triggers the failure)
 	kubectl apply -f manifests/traffic.yaml
 	kubectl rollout status deployment/traffic-generator -n $(NAMESPACE) --timeout=120s
 
