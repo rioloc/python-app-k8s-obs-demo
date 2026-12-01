@@ -89,7 +89,9 @@ def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=10
 def create_order(order: OrderRequest):
     try:
         conn = _registry_connection()
-        with conn.transaction(), conn.cursor() as cur:
+        # autocommit: the single INSERT is atomic on its own (no explicit
+        # transaction — a shared connection cannot host nested ones)
+        with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO orders (customer, item, quantity) VALUES (%s, %s, %s) RETURNING id",
                 (order.customer, order.item, order.quantity),
