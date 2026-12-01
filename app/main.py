@@ -36,8 +36,10 @@ def _registry_connection() -> psycopg.Connection:
     global _registry_turn
     with _registry_lock:
         if len(CONNECTION_REGISTRY) < REGISTRY_MAX:
-            CONNECTION_REGISTRY.append(psycopg.connect())
-            return CONNECTION_REGISTRY[-1]
+            conn = psycopg.connect()
+            conn.autocommit = True  # shared connection: no open transactions left behind
+            CONNECTION_REGISTRY.append(conn)
+            return conn
         conn = CONNECTION_REGISTRY[_registry_turn % REGISTRY_MAX]
         _registry_turn += 1
         return conn
@@ -85,14 +87,19 @@ def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=10
 
 @app.post("/orders", status_code=201)
 def create_order(order: OrderRequest):
-    # Correct usage for contrast: a context manager closes the connection.
-    with psycopg.connect() as conn, conn.cursor() as cur:
-        with conn.transaction():
+    try:
+        conn = _registry_connection()
+        with conn.transaction(), conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO orders (customer, item, quantity) VALUES (%s, %s, %s) RETURNING id",
                 (order.customer, order.item, order.quantity),
             )
             (oid,) = cur.fetchone()
+    except psycopg.OperationalError:
+        # Generic error only: no stack trace, no driver details in logs or
+        # responses (branch 02 adds the structured diagnostics).
+        logger.error("request failed")
+        raise HTTPException(status_code=500, detail="internal error")
     return _row_to_order((oid, order.customer, order.item, order.quantity))
 
 
