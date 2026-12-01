@@ -10,7 +10,8 @@ metadata:
   labels:
     app: traffic-generator
 spec:
-  replicas: 1
+  # spec.replicas omitted (default 1): `kubectl scale` must survive
+  # subsequent `kubectl apply` of this manifest.
   selector:
     matchLabels:
       app: traffic-generator
