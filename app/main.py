@@ -31,8 +31,6 @@ logger = get_logger("app")
 
 app = FastAPI(title="Order Service", version=APP_VERSION)
 
-DB_CONNECTIONS: list[psycopg.Connection] = []
-
 
 def _row_to_order(row) -> dict:
     oid, customer, item, quantity = row
@@ -88,16 +86,17 @@ def root():
 @app.get("/orders")
 def list_orders(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100)):
     try:
-        conn = psycopg.connect()
-        conn.autocommit = True
-        DB_CONNECTIONS.append(conn)
-        DB_CONNECTIONS_CREATED.inc()
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
-                (offset, limit),
-            )
-            rows = cur.fetchall()
+        # Fixed: a psycopg context manager opens AND closes the connection
+        # after each request — no global list, no pool. autocommit keeps the
+        # session idle (not idle in transaction) for its short lifetime.
+        with psycopg.connect(autocommit=True) as conn:
+            DB_CONNECTIONS_CREATED.inc()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, customer, item, quantity FROM orders ORDER BY id OFFSET %s LIMIT %s",
+                    (offset, limit),
+                )
+                rows = cur.fetchall()
     except psycopg.OperationalError as exc:
         DB_CONNECTION_ERRORS.inc()
         logger.error("database_connection_error", error=str(exc)[:200])
